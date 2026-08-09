@@ -1,4 +1,4 @@
-add_library(ares-headless-host STATIC headless-host.cpp headless-host.hpp)
+add_library(ares-headless-host STATIC headless-host.cpp headless-host.hpp md-debug-access.cpp md-debug-access.hpp)
 add_library(ares::headless-host ALIAS ares-headless-host)
 
 target_compile_definitions(ares-headless-host PUBLIC MIA_LIBRARY)

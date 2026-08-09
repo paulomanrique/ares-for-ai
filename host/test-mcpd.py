@@ -75,6 +75,15 @@ def main() -> int:
         )
         assert len(read["data"]) == 32
 
+        cpus = call("cpu.list", {"session": session})["cpus"]
+        cpu_ids = {cpu["id"] for cpu in cpus}
+        assert {"m68k", "sh2-master", "sh2-slave"}.issubset(cpu_ids)
+        for cpu in ("sh2-master", "sh2-slave"):
+            registers = call("cpu.registers", {"session": session, "cpu": cpu})["registers"]
+            by_name = {register["name"]: register for register in registers}
+            assert "pc" in by_name and by_name["pc"]["display"].startswith("0x")
+            assert "r0" in by_name
+
         trace = call("trace.get", {"session": session, "limit": 8})["lines"]
         assert trace
         assert any(line["component"] in {"CPU", "SHM", "SHS"} for line in trace)

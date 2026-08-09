@@ -1,4 +1,5 @@
 #include "headless-host.hpp"
+#include "md-debug-access.hpp"
 
 #include <nall/string/markup/json.hpp>
 
@@ -149,6 +150,8 @@ const std::vector<ToolSpec> toolSpecs = {
   {"memory.list", {{"session", ArgType::String, true}}},
   {"memory.read", {{"session", ArgType::String, true}, {"memory", ArgType::String, true}, {"offset", ArgType::UInt, true}, {"length", ArgType::UInt, true}}},
   {"memory.write", {{"session", ArgType::String, true}, {"memory", ArgType::String, true}, {"offset", ArgType::UInt, true}, {"data", ArgType::HexString, true}}},
+  {"cpu.list", {{"session", ArgType::String, true}}},
+  {"cpu.registers", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}}},
   {"trace.enable", {{"session", ArgType::String, true}}},
   {"trace.disable", {{"session", ArgType::String, true}}},
   {"trace.get", {{"session", ArgType::String, true}, {"limit", ArgType::UInt, false}}},
@@ -367,6 +370,8 @@ private:
     if(name == "memory.list") return memoryList(session);
     if(name == "memory.read") return memoryRead(args, session);
     if(name == "memory.write") return memoryWrite(args, session);
+    if(name == "cpu.list") return cpuList();
+    if(name == "cpu.registers") return cpuRegisters(parseString(args, "cpu"));
     if(name == "trace.enable") return "{\"enabled\":" + std::to_string(session.host.enableInstructionTrace()) + "}";
     if(name == "trace.disable") return "{\"disabled\":" + std::to_string(session.host.disableInstructionTrace()) + "}";
     if(name == "trace.get") return traceGet(args, session);
@@ -448,6 +453,28 @@ private:
     if(offset > memory->size() || bytes.size() > memory->size() - offset) throw std::runtime_error("memory write range is out of bounds");
     for(size_t index = 0; index < bytes.size(); ++index) memory->write((uint32_t)(offset + index), bytes[index]);
     return "{\"ok\":true,\"written\":" + std::to_string(bytes.size()) + "}";
+  }
+
+  auto cpuList() -> std::string {
+    auto cpus = ares::headless::mddebug::listCpus();
+    std::string output = "{\"cpus\":[";
+    for(size_t index = 0; index < cpus.size(); ++index) {
+      if(index) output += ",";
+      output += "{\"id\":" + q(cpus[index].id) + ",\"name\":" + q(cpus[index].name) + ",\"architecture\":" + q(cpus[index].architecture) + "}";
+    }
+    output += "]}";
+    return output;
+  }
+
+  auto cpuRegisters(const std::string& cpu) -> std::string {
+    auto registers = ares::headless::mddebug::registers(cpu);
+    std::string output = "{\"cpu\":" + q(cpu) + ",\"registers\":[";
+    for(size_t index = 0; index < registers.size(); ++index) {
+      if(index) output += ",";
+      output += "{\"name\":" + q(registers[index].name) + ",\"value\":" + std::to_string(registers[index].value) + ",\"display\":" + q(registers[index].display) + "}";
+    }
+    output += "]}";
+    return output;
   }
 
   auto traceGet(nall::Markup::Node args, Session& session) -> std::string {
