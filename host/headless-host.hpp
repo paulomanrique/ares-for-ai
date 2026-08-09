@@ -1,6 +1,7 @@
 #pragma once
 
 #include <mia/mia.hpp>
+#include <ares/md/debug-hooks.hpp>
 
 #include <cstdint>
 #include <deque>
@@ -26,7 +27,12 @@ struct MemoryInfo {
 
 struct TraceLine {
   std::string component;
-  std::string message;
+  std::string cpu;
+  uint64_t pc = 0;
+  uint64_t cycle = 0;
+  uint32_t opcode = 0;
+  uint32_t width = 0;
+  std::string text;
 };
 
 struct LoadOptions {
@@ -53,7 +59,7 @@ public:
   auto memories() const -> std::vector<MemoryInfo>;
   auto trace() const -> const std::deque<TraceLine>&;
   auto clearTrace() -> void;
-  auto enableInstructionTrace() -> uint32_t;
+  auto enableInstructionTrace(bool includeText = false) -> uint32_t;
   auto disableInstructionTrace() -> uint32_t;
   auto setInput(const std::string& path, int64_t value) -> void;
 
@@ -64,9 +70,12 @@ public:
   auto status(string_view message) -> void override;
 
 private:
+  static auto instructionHook(void* context, const MegaDrive::DebugInstructionEvent& event) -> void;
+
   auto chooseRegion() const -> string;
   auto inputPath(Node::Object node) const -> std::string;
   auto loadResultName(LoadResult result) const -> std::string;
+  auto recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void;
 
   Node::System root;
   std::shared_ptr<mia::Pak> systemPak;
@@ -75,6 +84,8 @@ private:
   SystemKind loadedSystem = SystemKind::MegaDrive;
   uint64_t frames = 0;
   std::deque<TraceLine> traceLines;
+  bool structuredTraceEnabled = false;
+  bool structuredTraceText = false;
   std::vector<std::string> statusLines;
   std::map<std::string, int64_t> inputValues;
 };

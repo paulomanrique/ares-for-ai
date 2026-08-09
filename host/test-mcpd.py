@@ -73,7 +73,9 @@ def main() -> int:
 
         enabled = call("trace.enable", {"session": session})
         assert enabled["enabled"] >= 1
-        report.ok(f"enabled {enabled['enabled']} instruction tracer(s)")
+        assert enabled["structured"] is True
+        assert enabled["include_text"] is False
+        report.ok(f"enabled {enabled['enabled']} structured instruction tracer(s)")
 
         stepped = call("run.step_frames", {"session": session, "frames": args.frames})
         assert stepped["frames"] == args.frames
@@ -123,6 +125,9 @@ def main() -> int:
         trace = call("trace.get", {"session": session, "limit": 8})["lines"]
         assert trace
         assert any(line["component"] in {"CPU", "SHM", "SHS"} for line in trace)
+        for line in trace:
+            assert {"component", "cpu", "pc", "pc_hex", "cycle", "opcode", "width"}.issubset(line)
+            assert line["pc_hex"].startswith("0x")
         report.ok(f"read back {len(trace)} trace line(s) with real CPU components")
 
         bad = request(

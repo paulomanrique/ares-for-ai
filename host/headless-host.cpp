@@ -1,4 +1,5 @@
 #include "headless-host.hpp"
+#include "md-debug-access.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -124,6 +125,7 @@ auto HeadlessHost::load(const LoadOptions& options) -> bool {
 }
 
 auto HeadlessHost::unload() -> void {
+  disableInstructionTrace();
   if(root) {
     root->unload();
     root.reset();
@@ -185,11 +187,19 @@ auto HeadlessHost::clearTrace() -> void {
   traceLines.clear();
 }
 
-auto HeadlessHost::enableInstructionTrace() -> uint32_t {
+auto HeadlessHost::enableInstructionTrace(bool includeText) -> uint32_t {
+  structuredTraceEnabled = true;
+  structuredTraceText = includeText;
+  MegaDrive::debugHooks.context = this;
+  MegaDrive::debugHooks.instruction = &HeadlessHost::instructionHook;
+  MegaDrive::debugHooks.instructionEnabled = true;
+  MegaDrive::debugHooks.includeText = includeText;
+  mddebug::setSh2InstructionPrologue(true);
+
   uint32_t count = 0;
   for(auto tracer : Node::enumerate<Node::Debugger::Tracer::Tracer>(root)) {
     if(auto instruction = tracer->cast<Node::Debugger::Tracer::Instruction>()) {
-      instruction->setEnabled(true);
+      instruction->setEnabled(false);
       ++count;
     }
   }
@@ -197,6 +207,16 @@ auto HeadlessHost::enableInstructionTrace() -> uint32_t {
 }
 
 auto HeadlessHost::disableInstructionTrace() -> uint32_t {
+  structuredTraceEnabled = false;
+  structuredTraceText = false;
+  if(MegaDrive::debugHooks.context == this) {
+    MegaDrive::debugHooks.instructionEnabled = false;
+    MegaDrive::debugHooks.includeText = false;
+    MegaDrive::debugHooks.instruction = nullptr;
+    MegaDrive::debugHooks.context = nullptr;
+  }
+  mddebug::setSh2InstructionPrologue(false);
+
   uint32_t count = 0;
   for(auto tracer : Node::enumerate<Node::Debugger::Tracer::Tracer>(root)) {
     if(auto instruction = tracer->cast<Node::Debugger::Tracer::Instruction>()) {
@@ -224,7 +244,40 @@ auto HeadlessHost::log(Node::Debugger::Tracer::Tracer tracer, string_view messag
   if(traceLines.size() >= 4096) traceLines.pop_front();
   traceLines.push_back({
     tracer ? std::string{tracer->component()} : std::string{},
+    {},
+    0,
+    0,
+    0,
+    0,
     std::string{message},
+  });
+}
+
+auto HeadlessHost::instructionHook(void* context, const MegaDrive::DebugInstructionEvent& event) -> void {
+  if(auto host = static_cast<HeadlessHost*>(context)) host->recordInstruction(event);
+}
+
+auto HeadlessHost::recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void {
+  if(!structuredTraceEnabled) return;
+  if(traceLines.size() >= 4096) traceLines.pop_front();
+
+  const char* cpu = "";
+  const char* component = "";
+  switch(event.cpu) {
+  case MegaDrive::DebugCPU::MainM68K: cpu = "m68k"; component = "CPU"; break;
+  case MegaDrive::DebugCPU::MegaCDM68K: cpu = "mcd-m68k"; component = "MCD"; break;
+  case MegaDrive::DebugCPU::SH2Master: cpu = "sh2-master"; component = "SHM"; break;
+  case MegaDrive::DebugCPU::SH2Slave: cpu = "sh2-slave"; component = "SHS"; break;
+  }
+
+  traceLines.push_back({
+    component,
+    cpu,
+    event.pc,
+    event.cycle,
+    event.opcode,
+    event.width,
+    structuredTraceText && event.text ? std::string{event.text} : std::string{},
   });
 }
 

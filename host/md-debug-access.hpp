@@ -21,5 +21,6 @@ struct RegisterValue {
 auto listCpus() -> std::vector<CpuInfo>;
 auto registers(const std::string& cpu) -> std::vector<RegisterValue>;
 auto setSh2Recompiler(bool enabled) -> void;
+auto setSh2InstructionPrologue(bool enabled) -> void;
 
 }

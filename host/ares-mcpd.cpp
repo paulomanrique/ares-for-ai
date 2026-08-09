@@ -156,7 +156,7 @@ const std::vector<ToolSpec> toolSpecs = {
   {"breakpoint.create", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}, {"address", ArgType::UInt, true}}},
   {"breakpoint.list", {{"session", ArgType::String, true}}},
   {"breakpoint.delete", {{"session", ArgType::String, true}, {"breakpoint", ArgType::String, true}}},
-  {"trace.enable", {{"session", ArgType::String, true}}},
+  {"trace.enable", {{"session", ArgType::String, true}, {"include_text", ArgType::UInt, false}}},
   {"trace.disable", {{"session", ArgType::String, true}}},
   {"trace.get", {{"session", ArgType::String, true}, {"limit", ArgType::UInt, false}}},
   {"trace.clear", {{"session", ArgType::String, true}}},
@@ -392,7 +392,11 @@ private:
     if(name == "breakpoint.create") return breakpointCreate(args, session);
     if(name == "breakpoint.list") return breakpointList(session);
     if(name == "breakpoint.delete") return breakpointDelete(args, session);
-    if(name == "trace.enable") return "{\"enabled\":" + std::to_string(session.host.enableInstructionTrace()) + "}";
+    if(name == "trace.enable") {
+      auto includeText = parseUInt(args, "include_text", 0) != 0;
+      return "{\"enabled\":" + std::to_string(session.host.enableInstructionTrace(includeText))
+        + ",\"structured\":true,\"include_text\":" + std::string(includeText ? "true" : "false") + "}";
+    }
     if(name == "trace.disable") return "{\"disabled\":" + std::to_string(session.host.disableInstructionTrace()) + "}";
     if(name == "trace.get") return traceGet(args, session);
     if(name == "trace.clear") {
@@ -579,7 +583,15 @@ private:
     std::string output = "{\"lines\":[";
     for(size_t index = start; index < trace.size(); ++index) {
       if(index != start) output += ",";
-      output += "{\"component\":" + q(trace[index].component) + ",\"message\":" + q(trace[index].message) + "}";
+      output += "{\"component\":" + q(trace[index].component)
+        + ",\"cpu\":" + q(trace[index].cpu)
+        + ",\"pc\":" + std::to_string(trace[index].pc)
+        + ",\"pc_hex\":\"0x" + toHex32(trace[index].pc) + "\""
+        + ",\"cycle\":" + std::to_string(trace[index].cycle)
+        + ",\"opcode\":" + std::to_string(trace[index].opcode)
+        + ",\"width\":" + std::to_string(trace[index].width);
+      if(!trace[index].text.empty()) output += ",\"text\":" + q(trace[index].text);
+      output += "}";
     }
     output += "]}";
     return output;

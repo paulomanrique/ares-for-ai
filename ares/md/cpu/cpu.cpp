@@ -62,6 +62,12 @@ auto CPU::main() -> void {
     return;
   }
 
+  if(debugHooks.instructionEnabled && debugHooks.instruction) {
+    std::string text;
+    if(debugHooks.includeText) text = std::string{disassembleInstruction(pc)};
+    DebugInstructionEvent event{DebugCPU::MainM68K, pc, clock(), 0, 0, text.empty() ? nullptr : text.c_str()};
+    debugHooks.instruction(debugHooks.context, event);
+  }
   debugger.instruction();
   instruction();
 }

@@ -9,6 +9,7 @@
 #include <thread>
 #include <atomic>
 #include <functional>
+#include <string>
 
 #include <qon/qon.h>
 #include <qon/qoi2.h>
@@ -21,6 +22,8 @@
 #include <component/audio/ym2612/ym2612.hpp>
 #include <component/eeprom/m24c/m24c.hpp>
 #include <vector>
+
+#include <md/debug-hooks.hpp>
 
 namespace ares::MegaDrive {
   #include <ares/inline.hpp>

@@ -32,6 +32,7 @@ ares_add_sources(
   CORE #
     md
   INCLUDED #
+    debug-hooks.hpp
     md.hpp
     CMakeLists.txt
 )

@@ -104,4 +104,13 @@ auto setSh2Recompiler(bool enabled) -> void {
   MegaDrive::option("Recompiler", enabled ? "true" : "false");
 }
 
+auto setSh2InstructionPrologue(bool enabled) -> void {
+  if(MegaDrive::m32x.node) {
+    MegaDrive::m32x.shm.recompiler.reset();
+    MegaDrive::m32x.shs.recompiler.reset();
+    MegaDrive::m32x.shm.recompiler.callInstructionPrologue = enabled;
+    MegaDrive::m32x.shs.recompiler.callInstructionPrologue = enabled;
+  }
+}
+
 }

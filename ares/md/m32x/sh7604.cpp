@@ -53,6 +53,20 @@ auto M32X::SH7604::main() -> void {
 }
 
 auto M32X::SH7604::instructionPrologue(u16 instruction) -> void {
+  if(debugHooks.instructionEnabled && debugHooks.instruction) {
+    auto pc = regs.PC - 4;
+    std::string text;
+    if(debugHooks.includeText) text = std::string{disassembleInstruction(instruction)};
+    DebugInstructionEvent event{
+      this == &m32x.shm ? DebugCPU::SH2Master : DebugCPU::SH2Slave,
+      pc,
+      clock(),
+      instruction,
+      2,
+      text.empty() ? nullptr : text.c_str(),
+    };
+    debugHooks.instruction(debugHooks.context, event);
+  }
   debugger.instruction(instruction);
 }
 
