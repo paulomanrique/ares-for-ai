@@ -6,6 +6,15 @@ import sys
 from pathlib import Path
 
 
+class Reporter:
+    def __init__(self) -> None:
+        self.total = 0
+
+    def ok(self, message: str) -> None:
+        self.total += 1
+        print(f"ok {self.total}: {message}", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--daemon", required=True)
@@ -13,6 +22,7 @@ def main() -> int:
     parser.add_argument("--base-dir", required=True)
     parser.add_argument("--frames", type=int, default=2)
     args = parser.parse_args()
+    report = Reporter()
 
     proc = subprocess.Popen(
         [args.daemon],
@@ -51,6 +61,7 @@ def main() -> int:
     try:
         init = request("initialize", {})
         assert init["result"]["serverInfo"]["name"] == "ares-mcpd"
+        report.ok("initialized ares-mcpd")
 
         loaded = call(
             "session.load_rom",
@@ -58,37 +69,45 @@ def main() -> int:
         )
         session = loaded["session"]
         assert loaded["system"] == "Mega 32X"
+        report.ok(f"loaded 32X ROM as {loaded['system']} session {session}")
 
         enabled = call("trace.enable", {"session": session})
         assert enabled["enabled"] >= 1
+        report.ok(f"enabled {enabled['enabled']} instruction tracer(s)")
 
         stepped = call("run.step_frames", {"session": session, "frames": args.frames})
         assert stepped["frames"] == args.frames
+        report.ok(f"stepped {args.frames} frame(s)")
 
         memories = call("memory.list", {"session": session})["memories"]
         sdram = next(memory for memory in memories if memory["name"] == "32X SDRAM")
         cart_rom = next(memory for memory in memories if memory["name"] == "Cartridge ROM")
         assert sdram["size"] > 0
+        report.ok(f"found {len(memories)} memory node(s), including 32X SDRAM and Cartridge ROM")
 
         read = call(
             "memory.read",
             {"session": session, "memory": sdram["handle"], "offset": 0, "length": 16},
         )
         assert len(read["data"]) == 32
+        report.ok("read 16 bytes from 32X SDRAM")
         vectors = call(
             "memory.read",
             {"session": session, "memory": cart_rom["handle"], "offset": 0, "length": 8},
         )
         assert vectors["data"] == Path(args.rom).read_bytes()[:8].hex()
+        report.ok("verified Cartridge ROM bytes match the ROM file")
 
         cpus = call("cpu.list", {"session": session})["cpus"]
         cpu_ids = {cpu["id"] for cpu in cpus}
         assert {"m68k", "sh2-master", "sh2-slave"}.issubset(cpu_ids)
+        report.ok("listed m68k, sh2-master, and sh2-slave CPUs")
         for cpu in ("sh2-master", "sh2-slave"):
             registers = call("cpu.registers", {"session": session, "cpu": cpu})["registers"]
             by_name = {register["name"]: register for register in registers}
             assert "pc" in by_name and by_name["pc"]["display"].startswith("0x")
             assert "r0" in by_name
+            report.ok(f"read registers for {cpu}, including pc and r0")
 
         breakpoint = call(
             "breakpoint.create",
@@ -99,10 +118,12 @@ def main() -> int:
         listed_breakpoints = call("breakpoint.list", {"session": session})["breakpoints"]
         assert listed_breakpoints and listed_breakpoints[0]["hit"] is True
         call("breakpoint.delete", {"session": session, "breakpoint": breakpoint["handle"]})
+        report.ok(f"created, hit, listed, and deleted breakpoint {breakpoint['handle']}")
 
         trace = call("trace.get", {"session": session, "limit": 8})["lines"]
         assert trace
         assert any(line["component"] in {"CPU", "SHM", "SHS"} for line in trace)
+        report.ok(f"read back {len(trace)} trace line(s) with real CPU components")
 
         bad = request(
             "tools/call",
@@ -111,8 +132,11 @@ def main() -> int:
         assert "error" in bad
         message = bad["error"]["message"]
         assert "framse" in message and "frames" in message and "Accepted arguments" in message
+        report.ok("rejected unknown tool argument with suggestion and accepted list")
 
         call("session.shutdown", {"session": session})
+        report.ok("shut down session")
+        print(f"verified {report.total} checks total", flush=True)
         return 0
     finally:
         if proc.stdin:
