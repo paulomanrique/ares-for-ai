@@ -100,6 +100,39 @@ auto registers(const std::string& cpu) -> std::vector<RegisterValue> {
   throw std::runtime_error("invalid or unavailable cpu id: " + cpu);
 }
 
+auto m32xStatus() -> M32XStatus {
+  M32XStatus status;
+  if(!MegaDrive::m32x.node) return status;
+
+  status.available = true;
+  status.adapterEnable = MegaDrive::m32x.io.adapterEnable;
+  status.adapterReset = MegaDrive::m32x.io.adapterReset;
+  status.resetEnable = MegaDrive::m32x.io.resetEnable;
+  status.cartridgeMode = MegaDrive::m32x.io.cartridgeMode;
+  status.romBank = MegaDrive::m32x.io.romBank;
+  for(uint32_t index = 0; index < 8; ++index) status.communication[index] = MegaDrive::m32x.communication[index];
+
+  status.dreq.vram = MegaDrive::m32x.dreq.vram;
+  status.dreq.dma = MegaDrive::m32x.dreq.dma;
+  status.dreq.active = MegaDrive::m32x.dreq.active;
+  status.dreq.fifoEmpty = MegaDrive::m32x.dreq.fifo.empty();
+  status.dreq.fifoFull = MegaDrive::m32x.dreq.fifo.full();
+  status.dreq.source = MegaDrive::m32x.dreq.source;
+  status.dreq.target = MegaDrive::m32x.dreq.target;
+  status.dreq.length = MegaDrive::m32x.dreq.length;
+
+  auto copyIrq = [](M32XCpuState& output, auto& input) {
+    output.pwm = {(bool)input.irq.pwm.enable, (bool)input.irq.pwm.active};
+    output.cmd = {(bool)input.irq.cmd.enable, (bool)input.irq.cmd.active};
+    output.hint = {(bool)input.irq.hint.enable, (bool)input.irq.hint.active};
+    output.vint = {(bool)input.irq.vint.enable, (bool)input.irq.vint.active};
+    output.vres = {(bool)input.irq.vres.enable, (bool)input.irq.vres.active};
+  };
+  copyIrq(status.master, MegaDrive::m32x.shm);
+  copyIrq(status.slave, MegaDrive::m32x.shs);
+  return status;
+}
+
 auto setSh2Recompiler(bool enabled) -> void {
   MegaDrive::option("Recompiler", enabled ? "true" : "false");
 }

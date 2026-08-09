@@ -154,6 +154,7 @@ const std::vector<ToolSpec> toolSpecs = {
   {"memory.write", {{"session", ArgType::String, true}, {"memory", ArgType::String, true}, {"offset", ArgType::UInt, true}, {"data", ArgType::HexString, true}}},
   {"cpu.list", {{"session", ArgType::String, true}}},
   {"cpu.registers", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}}},
+  {"device.m32x_status", {{"session", ArgType::String, true}}},
   {"breakpoint.create", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}, {"address", ArgType::UInt, true}}},
   {"breakpoint.list", {{"session", ArgType::String, true}}},
   {"breakpoint.delete", {{"session", ArgType::String, true}, {"breakpoint", ArgType::String, true}}},
@@ -395,6 +396,7 @@ private:
     if(name == "memory.write") return memoryWrite(args, session);
     if(name == "cpu.list") return cpuList();
     if(name == "cpu.registers") return cpuRegisters(parseString(args, "cpu"));
+    if(name == "device.m32x_status") return m32xStatus();
     if(name == "breakpoint.create") return breakpointCreate(args, session);
     if(name == "breakpoint.list") return breakpointList(session);
     if(name == "breakpoint.delete") return breakpointDelete(args, session);
@@ -522,6 +524,53 @@ private:
       output += "{\"name\":" + q(registers[index].name) + ",\"value\":" + std::to_string(registers[index].value) + ",\"display\":" + q(registers[index].display) + "}";
     }
     output += "]}";
+    return output;
+  }
+
+  auto irqJson(const ares::headless::mddebug::M32XIrqState& irq) -> std::string {
+    return "{\"enable\":" + std::string(irq.enable ? "true" : "false")
+      + ",\"active\":" + std::string(irq.active ? "true" : "false")
+      + "}";
+  }
+
+  auto sh2StateJson(const ares::headless::mddebug::M32XCpuState& cpu) -> std::string {
+    return "{\"pwm\":" + irqJson(cpu.pwm)
+      + ",\"cmd\":" + irqJson(cpu.cmd)
+      + ",\"hint\":" + irqJson(cpu.hint)
+      + ",\"vint\":" + irqJson(cpu.vint)
+      + ",\"vres\":" + irqJson(cpu.vres)
+      + "}";
+  }
+
+  auto m32xStatus() -> std::string {
+    auto status = ares::headless::mddebug::m32xStatus();
+    std::string output = "{\"available\":" + std::string(status.available ? "true" : "false");
+    if(!status.available) return output + "}";
+
+    output += ",\"adapter_enable\":" + std::string(status.adapterEnable ? "true" : "false")
+      + ",\"adapter_reset\":" + std::string(status.adapterReset ? "true" : "false")
+      + ",\"reset_enable\":" + std::string(status.resetEnable ? "true" : "false")
+      + ",\"cartridge_mode\":" + std::string(status.cartridgeMode ? "true" : "false")
+      + ",\"rom_bank\":" + std::to_string(status.romBank)
+      + ",\"communication\":[";
+    for(size_t index = 0; index < 8; ++index) {
+      if(index) output += ",";
+      output += "{\"index\":" + std::to_string(index)
+        + ",\"value\":" + std::to_string(status.communication[index])
+        + ",\"display\":\"0x" + toHex32(status.communication[index]).substr(4)
+        + "\"}";
+    }
+    output += "],\"dreq\":{\"vram\":" + std::string(status.dreq.vram ? "true" : "false")
+      + ",\"dma\":" + std::string(status.dreq.dma ? "true" : "false")
+      + ",\"active\":" + std::string(status.dreq.active ? "true" : "false")
+      + ",\"fifo_empty\":" + std::string(status.dreq.fifoEmpty ? "true" : "false")
+      + ",\"fifo_full\":" + std::string(status.dreq.fifoFull ? "true" : "false")
+      + ",\"source\":" + std::to_string(status.dreq.source)
+      + ",\"target\":" + std::to_string(status.dreq.target)
+      + ",\"length\":" + std::to_string(status.dreq.length)
+      + "},\"master\":" + sh2StateJson(status.master)
+      + ",\"slave\":" + sh2StateJson(status.slave)
+      + "}";
     return output;
   }
 
