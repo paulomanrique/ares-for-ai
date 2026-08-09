@@ -12,8 +12,13 @@ add_subdirectory(thirdparty)
 
 add_subdirectory(nall/nall)
 add_subdirectory(libco)
-add_subdirectory(ruby)
-add_subdirectory(hiro)
+
+option(ARES_BUILD_GUI "Build the desktop GUI and its frontend backends" OFF)
+
+if(ARES_BUILD_GUI)
+  add_subdirectory(ruby)
+  add_subdirectory(hiro)
+endif()
 
 # gersemi: off
 set(
@@ -25,7 +30,12 @@ set(
 
 add_subdirectory(ares)
 add_subdirectory(mia)
-add_subdirectory(desktop-ui)
+
+if(ARES_BUILD_GUI)
+  add_subdirectory(desktop-ui)
+else()
+  target_disable_subproject(desktop-ui "ares desktop GUI")
+endif()
 
 option(ARES_BUILD_OPTIONAL_TARGETS "Include supplemental tools and tests" OFF)
 
