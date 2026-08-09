@@ -30,6 +30,7 @@ set(
 
 add_subdirectory(ares)
 add_subdirectory(mia)
+add_subdirectory(host)
 
 if(ARES_BUILD_GUI)
   add_subdirectory(desktop-ui)
