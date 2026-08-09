@@ -67,6 +67,7 @@ def main() -> int:
 
         memories = call("memory.list", {"session": session})["memories"]
         sdram = next(memory for memory in memories if memory["name"] == "32X SDRAM")
+        cart_rom = next(memory for memory in memories if memory["name"] == "Cartridge ROM")
         assert sdram["size"] > 0
 
         read = call(
@@ -74,6 +75,11 @@ def main() -> int:
             {"session": session, "memory": sdram["handle"], "offset": 0, "length": 16},
         )
         assert len(read["data"]) == 32
+        vectors = call(
+            "memory.read",
+            {"session": session, "memory": cart_rom["handle"], "offset": 0, "length": 8},
+        )
+        assert vectors["data"] == Path(args.rom).read_bytes()[:8].hex()
 
         cpus = call("cpu.list", {"session": session})["cpus"]
         cpu_ids = {cpu["id"] for cpu in cpus}

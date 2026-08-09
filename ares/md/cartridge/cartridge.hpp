@@ -4,6 +4,8 @@ struct Cartridge;
 struct Cartridge : Thread {
   Node::Peripheral node;
   VFS::Pak pak;
+  VFS::File romFile;
+  Node::Debugger::Memory romMemory;
 
   auto title() const -> string { return information.title; }
   auto regions() const -> std::vector<string> { return information.regions; }

@@ -36,6 +36,15 @@ auto Cartridge::connect() -> void {
   board->pak = pak;
   board->load();
 
+  if(romFile = pak->read("program.rom")) {
+    romMemory = node->append<Node::Debugger::Memory>("Cartridge ROM");
+    romMemory->setSize((u32)min<u64>(romFile->size(), 0xffff'ffffull));
+    romMemory->setRead([&](u32 address) -> u8 {
+      if(!romFile || address >= romFile->size()) return 0;
+      return romFile->data()[address];
+    });
+  }
+
   power(false);
 }
 
@@ -45,6 +54,8 @@ auto Cartridge::disconnect() -> void {
   board->pak.reset();
   board.reset();
   child.reset();
+  romMemory.reset();
+  romFile.reset();
   pak.reset();
   node.reset();
   information = {};
