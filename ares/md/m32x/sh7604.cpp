@@ -163,12 +163,12 @@ auto M32X::SH7604::busReadByte(u32 address) -> u32 {
   };
   if(address & 1) {
     auto aligned = address & ~1;
-    auto data = m32x.readInternal(0, 1, aligned).byte(0);
+    u32 data = m32x.readInternal(0, 1, aligned).byte(0);
     recordRead(0, 1, aligned);
     return data;
   } else {
     auto aligned = address & ~1;
-    auto data = m32x.readInternal(1, 0, aligned).byte(1);
+    u32 data = m32x.readInternal(1, 0, aligned).byte(1);
     recordRead(1, 0, aligned);
     return data;
   }
