@@ -1,0 +1,503 @@
+#include "headless-host.hpp"
+
+#include <nall/string/markup/json.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+using ares::headless::HeadlessHost;
+using ares::headless::LoadOptions;
+
+namespace {
+
+struct StdoutRedirect {
+  FILE* json = nullptr;
+
+  StdoutRedirect() {
+    int fd = dup(STDOUT_FILENO);
+    if(fd < 0) throw std::runtime_error("dup(stdout) failed");
+    if(dup2(STDERR_FILENO, STDOUT_FILENO) < 0) throw std::runtime_error("redirect stdout to stderr failed");
+    json = fdopen(fd, "w");
+    if(!json) throw std::runtime_error("fdopen(saved stdout) failed");
+    setvbuf(json, nullptr, _IOLBF, 0);
+  }
+
+  ~StdoutRedirect() {
+    if(json) fclose(json);
+  }
+};
+
+auto jsonEscape(const std::string& input) -> std::string {
+  std::string output;
+  output.reserve(input.size() + 8);
+  for(unsigned char ch : input) {
+    switch(ch) {
+    case '"': output += "\\\""; break;
+    case '\\': output += "\\\\"; break;
+    case '\b': output += "\\b"; break;
+    case '\f': output += "\\f"; break;
+    case '\n': output += "\\n"; break;
+    case '\r': output += "\\r"; break;
+    case '\t': output += "\\t"; break;
+    default:
+      if(ch < 0x20) {
+        char buffer[7];
+        std::snprintf(buffer, sizeof(buffer), "\\u%04x", ch);
+        output += buffer;
+      } else {
+        output += (char)ch;
+      }
+    }
+  }
+  return output;
+}
+
+auto q(const std::string& value) -> std::string {
+  return "\"" + jsonEscape(value) + "\"";
+}
+
+auto isIntegerLiteral(const std::string& value) -> bool {
+  if(value.empty()) return false;
+  size_t index = value[0] == '-' ? 1 : 0;
+  if(index == value.size()) return false;
+  for(; index < value.size(); ++index) if(!std::isdigit((unsigned char)value[index])) return false;
+  return true;
+}
+
+auto nodeValue(nall::Markup::Node node) -> std::string {
+  return std::string{node.value()};
+}
+
+auto idJson(nall::Markup::Node request) -> std::string {
+  auto id = request["id"];
+  if(!id) return "null";
+  auto value = nodeValue(id);
+  if(value == "null" || value == "true" || value == "false" || isIntegerLiteral(value)) return value;
+  return q(value);
+}
+
+auto children(nall::Markup::Node node) -> std::vector<nall::Markup::Node> {
+  std::vector<nall::Markup::Node> result;
+  for(auto child : node) result.push_back(child);
+  return result;
+}
+
+auto objectFieldNames(nall::Markup::Node object) -> std::set<std::string> {
+  std::set<std::string> result;
+  for(auto child : object) result.insert(std::string{child.name()});
+  return result;
+}
+
+auto levenshtein(const std::string& a, const std::string& b) -> size_t {
+  std::vector<size_t> previous(b.size() + 1), current(b.size() + 1);
+  for(size_t i = 0; i <= b.size(); ++i) previous[i] = i;
+  for(size_t i = 1; i <= a.size(); ++i) {
+    current[0] = i;
+    for(size_t j = 1; j <= b.size(); ++j) {
+      auto cost = a[i - 1] == b[j - 1] ? 0 : 1;
+      current[j] = std::min({previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost});
+    }
+    previous.swap(current);
+  }
+  return previous[b.size()];
+}
+
+auto joinNames(const std::set<std::string>& names) -> std::string {
+  std::string joined;
+  for(auto& name : names) {
+    if(!joined.empty()) joined += ", ";
+    joined += name;
+  }
+  return joined;
+}
+
+enum class ArgType { String, UInt, HexString };
+
+struct ArgSpec {
+  std::string name;
+  ArgType type;
+  bool required = false;
+};
+
+struct ToolSpec {
+  std::string name;
+  std::vector<ArgSpec> args;
+};
+
+const std::vector<ToolSpec> toolSpecs = {
+  {"session.load_rom", {{"rom", ArgType::String, true}, {"system", ArgType::String, false}, {"bios", ArgType::String, false}, {"base_dir", ArgType::String, false}}},
+  {"session.info", {{"session", ArgType::String, true}}},
+  {"session.reset", {{"session", ArgType::String, true}}},
+  {"session.shutdown", {{"session", ArgType::String, true}}},
+  {"run.step_frames", {{"session", ArgType::String, true}, {"frames", ArgType::UInt, true}}},
+  {"run.status", {{"session", ArgType::String, true}}},
+  {"memory.list", {{"session", ArgType::String, true}}},
+  {"memory.read", {{"session", ArgType::String, true}, {"memory", ArgType::String, true}, {"offset", ArgType::UInt, true}, {"length", ArgType::UInt, true}}},
+  {"memory.write", {{"session", ArgType::String, true}, {"memory", ArgType::String, true}, {"offset", ArgType::UInt, true}, {"data", ArgType::HexString, true}}},
+  {"trace.enable", {{"session", ArgType::String, true}}},
+  {"trace.disable", {{"session", ArgType::String, true}}},
+  {"trace.get", {{"session", ArgType::String, true}, {"limit", ArgType::UInt, false}}},
+  {"trace.clear", {{"session", ArgType::String, true}}},
+};
+
+auto findTool(const std::string& name) -> const ToolSpec* {
+  for(auto& tool : toolSpecs) if(tool.name == name) return &tool;
+  return nullptr;
+}
+
+auto argNode(nall::Markup::Node args, const std::string& name) -> nall::Markup::Node {
+  return args[name.c_str()];
+}
+
+auto parseUInt(nall::Markup::Node args, const std::string& name, uint64_t fallback = 0) -> uint64_t {
+  auto node = argNode(args, name);
+  if(!node) return fallback;
+  auto value = nodeValue(node);
+  if(!isIntegerLiteral(value) || value[0] == '-') throw std::runtime_error("argument '" + name + "' must be an unsigned integer");
+  errno = 0;
+  char* end = nullptr;
+  auto parsed = std::strtoull(value.c_str(), &end, 10);
+  if(errno || !end || *end) throw std::runtime_error("argument '" + name + "' is out of range");
+  return parsed;
+}
+
+auto parseString(nall::Markup::Node args, const std::string& name, const std::string& fallback = {}) -> std::string {
+  auto node = argNode(args, name);
+  if(!node) return fallback;
+  if(node.size()) throw std::runtime_error("argument '" + name + "' must be a string");
+  return nodeValue(node);
+}
+
+auto fromHexDigit(char ch) -> uint8_t {
+  if(ch >= '0' && ch <= '9') return ch - '0';
+  if(ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+  if(ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+  throw std::runtime_error("hex string contains a non-hex character");
+}
+
+auto parseHexBytes(const std::string& hex) -> std::vector<uint8_t> {
+  std::string compact;
+  for(char ch : hex) if(!std::isspace((unsigned char)ch)) compact += ch;
+  if(compact.size() % 2) throw std::runtime_error("hex string length must be even");
+  std::vector<uint8_t> bytes;
+  bytes.reserve(compact.size() / 2);
+  for(size_t index = 0; index < compact.size(); index += 2) {
+    bytes.push_back((fromHexDigit(compact[index]) << 4) | fromHexDigit(compact[index + 1]));
+  }
+  return bytes;
+}
+
+auto toHex(const std::vector<uint8_t>& bytes) -> std::string {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string hex;
+  hex.reserve(bytes.size() * 2);
+  for(auto byte : bytes) {
+    hex.push_back(digits[byte >> 4]);
+    hex.push_back(digits[byte & 15]);
+  }
+  return hex;
+}
+
+auto validateArguments(const ToolSpec& spec, nall::Markup::Node args) -> void {
+  std::set<std::string> accepted;
+  for(auto& arg : spec.args) accepted.insert(arg.name);
+
+  for(auto child : args) {
+    auto name = std::string{child.name()};
+    if(accepted.contains(name)) continue;
+    std::string nearest;
+    size_t best = std::numeric_limits<size_t>::max();
+    for(auto& acceptedName : accepted) {
+      auto distance = levenshtein(name, acceptedName);
+      if(distance < best) best = distance, nearest = acceptedName;
+    }
+    throw std::runtime_error("unexpected argument '" + name + "' for tool '" + spec.name + "'. Did you mean '" + nearest + "'? Accepted arguments: " + joinNames(accepted));
+  }
+
+  for(auto& arg : spec.args) {
+    auto node = argNode(args, arg.name);
+    if(arg.required && !node) throw std::runtime_error("missing required argument '" + arg.name + "' for tool '" + spec.name + "'");
+    if(!node) continue;
+    if(arg.type == ArgType::UInt) (void)parseUInt(args, arg.name);
+    if(arg.type == ArgType::String) (void)parseString(args, arg.name);
+    if(arg.type == ArgType::HexString) (void)parseHexBytes(parseString(args, arg.name));
+  }
+}
+
+struct Session {
+  std::string handle;
+  std::string baseDirectory;
+  HeadlessHost host;
+  bool running = false;
+};
+
+struct MemoryHandle {
+  std::string session;
+  ares::Node::Debugger::Memory memory;
+};
+
+class Daemon {
+public:
+  auto dispatch(nall::Markup::Node request) -> std::string {
+    auto method = nodeValue(request["method"]);
+    auto params = request["params"];
+    if(method == "initialize") return initialize();
+    if(method == "ping") return "{}";
+    if(method == "tools/list") return toolsList();
+    if(method == "tools/call") return toolsCall(params);
+    throw std::runtime_error("unknown method: " + method);
+  }
+
+private:
+  uint64_t nextHandle = 1;
+  std::map<std::string, std::unique_ptr<Session>> sessions;
+  std::map<std::string, MemoryHandle> memories;
+
+  auto newHandle(const char* prefix) -> std::string {
+    return std::string{prefix} + std::to_string(nextHandle++);
+  }
+
+  auto initialize() -> std::string {
+    return "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"ares-mcpd\",\"version\":\"0.1.0\"}}";
+  }
+
+  auto toolsList() -> std::string {
+    std::string tools = "{\"tools\":[";
+    for(size_t index = 0; index < toolSpecs.size(); ++index) {
+      auto& spec = toolSpecs[index];
+      if(index) tools += ",";
+      tools += "{\"name\":" + q(spec.name) + ",\"inputSchema\":{\"type\":\"object\",\"properties\":{";
+      for(size_t argIndex = 0; argIndex < spec.args.size(); ++argIndex) {
+        auto& arg = spec.args[argIndex];
+        if(argIndex) tools += ",";
+        tools += q(arg.name) + ":{\"type\":";
+        tools += arg.type == ArgType::UInt ? "\"integer\"" : "\"string\"";
+        tools += "}";
+      }
+      tools += "},\"required\":[";
+      bool first = true;
+      for(auto& arg : spec.args) {
+        if(!arg.required) continue;
+        if(!first) tools += ",";
+        first = false;
+        tools += q(arg.name);
+      }
+      tools += "],\"additionalProperties\":false}}";
+    }
+    tools += "]}";
+    return tools;
+  }
+
+  auto toolsCall(nall::Markup::Node params) -> std::string {
+    auto allowed = std::set<std::string>{"name", "arguments"};
+    for(auto name : objectFieldNames(params)) {
+      if(!allowed.contains(name)) throw std::runtime_error("unexpected tools/call param '" + name + "'. Accepted params: arguments, name");
+    }
+    auto name = parseString(params, "name");
+    auto arguments = params["arguments"];
+    if(!arguments) arguments = nall::Markup::Node{"arguments"};
+    auto spec = findTool(name);
+    if(!spec) throw std::runtime_error("unknown tool: " + name);
+    validateArguments(*spec, arguments);
+
+    auto result = callTool(name, arguments);
+    return "{\"content\":[{\"type\":\"text\",\"text\":" + q(result) + "}]}";
+  }
+
+  auto requireSession(const std::string& handle) -> Session& {
+    auto found = sessions.find(handle);
+    if(found == sessions.end()) throw std::runtime_error("invalid or stale session handle: " + handle);
+    return *found->second;
+  }
+
+  auto requireMemory(const std::string& sessionHandle, const std::string& memoryHandle) -> ares::Node::Debugger::Memory {
+    auto found = memories.find(memoryHandle);
+    if(found == memories.end() || found->second.session != sessionHandle || !found->second.memory) {
+      throw std::runtime_error("invalid or stale memory handle: " + memoryHandle);
+    }
+    requireSession(sessionHandle);
+    return found->second.memory;
+  }
+
+  auto callTool(const std::string& name, nall::Markup::Node args) -> std::string {
+    if(name == "session.load_rom") return sessionLoadRom(args);
+    auto sessionHandle = parseString(args, "session");
+    auto& session = requireSession(sessionHandle);
+    if(name == "session.info") return sessionInfo(session);
+    if(name == "session.reset") {
+      session.host.reset();
+      return "{\"ok\":true}";
+    }
+    if(name == "session.shutdown") {
+      session.host.unload();
+      sessions.erase(sessionHandle);
+      return "{\"ok\":true}";
+    }
+    if(name == "run.step_frames") {
+      auto frames = parseUInt(args, "frames");
+      if(frames > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("frames is too large");
+      session.running = true;
+      try {
+        session.host.stepFrames((uint32_t)frames);
+      } catch(...) {
+        session.running = false;
+        throw;
+      }
+      session.running = false;
+      return "{\"frames\":" + std::to_string(session.host.frameCount()) + "}";
+    }
+    if(name == "run.status") {
+      return "{\"running\":" + std::string(session.running ? "true" : "false") + ",\"frames\":" + std::to_string(session.host.frameCount()) + "}";
+    }
+    if(name == "memory.list") return memoryList(session);
+    if(name == "memory.read") return memoryRead(args, session);
+    if(name == "memory.write") return memoryWrite(args, session);
+    if(name == "trace.enable") return "{\"enabled\":" + std::to_string(session.host.enableInstructionTrace()) + "}";
+    if(name == "trace.disable") return "{\"disabled\":" + std::to_string(session.host.disableInstructionTrace()) + "}";
+    if(name == "trace.get") return traceGet(args, session);
+    if(name == "trace.clear") {
+      session.host.clearTrace();
+      return "{\"ok\":true}";
+    }
+    throw std::runtime_error("unimplemented tool: " + name);
+  }
+
+  auto sessionLoadRom(nall::Markup::Node args) -> std::string {
+    if(!sessions.empty()) {
+      throw std::runtime_error("this daemon supports one active ares core; start another ares-mcpd process for concurrent sessions");
+    }
+
+    auto session = std::make_unique<Session>();
+    session->handle = newHandle("s");
+    session->baseDirectory = parseString(args, "base_dir");
+    if(session->baseDirectory.empty()) {
+      session->baseDirectory = (std::filesystem::temp_directory_path() / ("ares-mcpd-" + std::to_string(getpid()) + "-" + session->handle)).string();
+    }
+
+    LoadOptions options;
+    options.romPath = parseString(args, "rom");
+    options.biosPath = parseString(args, "bios");
+    options.baseDirectory = session->baseDirectory;
+    auto systemName = parseString(args, "system");
+    if(systemName.empty()) {
+      options.system = ares::headless::inferSystemKind(options.romPath);
+    } else if(auto system = ares::headless::parseSystemKind(systemName)) {
+      options.system = *system;
+    } else {
+      throw std::runtime_error("unknown system: " + systemName);
+    }
+
+    session->host.load(options);
+    auto response = "{\"session\":" + q(session->handle) + ",\"system\":" + q(session->host.systemName()) + ",\"game\":" + q(session->host.gameName()) + ",\"base_dir\":" + q(session->baseDirectory) + "}";
+    sessions.emplace(session->handle, std::move(session));
+    return response;
+  }
+
+  auto sessionInfo(Session& session) -> std::string {
+    return "{\"session\":" + q(session.handle) + ",\"system\":" + q(session.host.systemName()) + ",\"game\":" + q(session.host.gameName()) + ",\"frames\":" + std::to_string(session.host.frameCount()) + ",\"base_dir\":" + q(session.baseDirectory) + "}";
+  }
+
+  auto memoryList(Session& session) -> std::string {
+    std::string output = "{\"memories\":[";
+    bool first = true;
+    auto infos = session.host.memories();
+    auto nodes = ares::Node::enumerate<ares::Node::Debugger::Memory>(session.host.rootNode());
+    for(size_t index = 0; index < nodes.size(); ++index) {
+      auto handle = newHandle("m");
+      memories[handle] = {session.handle, nodes[index]};
+      if(!first) output += ",";
+      first = false;
+      output += "{\"handle\":" + q(handle) + ",\"name\":" + q(infos[index].name) + ",\"size\":" + std::to_string(infos[index].size) + ",\"identity\":" + q(infos[index].identity) + "}";
+    }
+    output += "]}";
+    return output;
+  }
+
+  auto memoryRead(nall::Markup::Node args, Session& session) -> std::string {
+    if(session.running) throw std::runtime_error("session is running; stop stepping before reading memory");
+    auto memory = requireMemory(session.handle, parseString(args, "memory"));
+    auto offset = parseUInt(args, "offset");
+    auto length = parseUInt(args, "length");
+    if(offset > memory->size() || length > memory->size() - offset) throw std::runtime_error("memory read range is out of bounds");
+    std::vector<uint8_t> bytes;
+    bytes.reserve((size_t)length);
+    for(uint64_t index = 0; index < length; ++index) bytes.push_back(memory->read((uint32_t)(offset + index)));
+    return "{\"data\":" + q(toHex(bytes)) + ",\"offset\":" + std::to_string(offset) + ",\"length\":" + std::to_string(length) + "}";
+  }
+
+  auto memoryWrite(nall::Markup::Node args, Session& session) -> std::string {
+    if(session.running) throw std::runtime_error("session is running; stop stepping before writing memory");
+    auto memory = requireMemory(session.handle, parseString(args, "memory"));
+    auto offset = parseUInt(args, "offset");
+    auto bytes = parseHexBytes(parseString(args, "data"));
+    if(offset > memory->size() || bytes.size() > memory->size() - offset) throw std::runtime_error("memory write range is out of bounds");
+    for(size_t index = 0; index < bytes.size(); ++index) memory->write((uint32_t)(offset + index), bytes[index]);
+    return "{\"ok\":true,\"written\":" + std::to_string(bytes.size()) + "}";
+  }
+
+  auto traceGet(nall::Markup::Node args, Session& session) -> std::string {
+    auto limit = parseUInt(args, "limit", 128);
+    auto& trace = session.host.trace();
+    auto start = trace.size() > limit ? trace.size() - limit : 0;
+    std::string output = "{\"lines\":[";
+    for(size_t index = start; index < trace.size(); ++index) {
+      if(index != start) output += ",";
+      output += "{\"component\":" + q(trace[index].component) + ",\"message\":" + q(trace[index].message) + "}";
+    }
+    output += "]}";
+    return output;
+  }
+};
+
+auto writeResponse(FILE* output, const std::string& id, const std::string& result) -> void {
+  std::fprintf(output, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", id.c_str(), result.c_str());
+  std::fflush(output);
+}
+
+auto writeError(FILE* output, const std::string& id, int code, const std::string& message) -> void {
+  std::fprintf(output, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":%d,\"message\":%s}}\n", id.c_str(), code, q(message).c_str());
+  std::fflush(output);
+}
+
+}
+
+auto main() -> int {
+  try {
+    StdoutRedirect output;
+    Daemon daemon;
+    std::string line;
+    while(std::getline(std::cin, line)) {
+      if(line.empty()) continue;
+      auto request = nall::JSON::unserialize(line.c_str());
+      if(!request) {
+        writeError(output.json, "null", -32700, "parse error");
+        continue;
+      }
+      auto id = idJson(request);
+      try {
+        writeResponse(output.json, id, daemon.dispatch(request));
+      } catch(const std::exception& exception) {
+        writeError(output.json, id, -32000, exception.what());
+      }
+    }
+    return 0;
+  } catch(const std::exception& exception) {
+    std::fprintf(stderr, "ares-mcpd: %s\n", exception.what());
+    return 1;
+  }
+}

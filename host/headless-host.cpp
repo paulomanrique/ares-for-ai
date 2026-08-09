@@ -158,6 +158,10 @@ auto HeadlessHost::frameCount() const -> uint64_t {
   return frames;
 }
 
+auto HeadlessHost::rootNode() const -> Node::System {
+  return root;
+}
+
 auto HeadlessHost::memories() const -> std::vector<MemoryInfo> {
   std::vector<MemoryInfo> result;
   for(auto memory : Node::enumerate<Node::Debugger::Memory>(root)) {
@@ -183,6 +187,17 @@ auto HeadlessHost::enableInstructionTrace() -> uint32_t {
   for(auto tracer : Node::enumerate<Node::Debugger::Tracer::Tracer>(root)) {
     if(auto instruction = tracer->cast<Node::Debugger::Tracer::Instruction>()) {
       instruction->setEnabled(true);
+      ++count;
+    }
+  }
+  return count;
+}
+
+auto HeadlessHost::disableInstructionTrace() -> uint32_t {
+  uint32_t count = 0;
+  for(auto tracer : Node::enumerate<Node::Debugger::Tracer::Tracer>(root)) {
+    if(auto instruction = tracer->cast<Node::Debugger::Tracer::Instruction>()) {
+      instruction->setEnabled(false);
       ++count;
     }
   }

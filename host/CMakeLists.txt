@@ -8,3 +8,7 @@ target_link_libraries(ares-headless-host PUBLIC ares::ares ares::mia ares::nall)
 add_executable(ares-probe ares-probe.cpp)
 target_link_libraries(ares-probe PRIVATE ares::headless-host ares::nall)
 ares_configure_executable(ares-probe)
+
+add_executable(ares-mcpd ares-mcpd.cpp)
+target_link_libraries(ares-mcpd PRIVATE ares::headless-host ares::nall)
+ares_configure_executable(ares-mcpd)

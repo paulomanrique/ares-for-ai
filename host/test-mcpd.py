@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--daemon", required=True)
+    parser.add_argument("--rom", required=True)
+    parser.add_argument("--base-dir", required=True)
+    parser.add_argument("--frames", type=int, default=2)
+    args = parser.parse_args()
+
+    proc = subprocess.Popen(
+        [args.daemon],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+
+    next_id = 1
+
+    def request(method, params=None):
+        nonlocal next_id
+        message = {"jsonrpc": "2.0", "id": next_id, "method": method}
+        next_id += 1
+        if params is not None:
+            message["params"] = params
+        assert proc.stdin is not None
+        assert proc.stdout is not None
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if not line:
+            stderr = proc.stderr.read() if proc.stderr else ""
+            raise AssertionError(f"daemon closed stdout; stderr={stderr}")
+        return json.loads(line)
+
+    def call(name, arguments=None):
+        response = request("tools/call", {"name": name, "arguments": arguments or {}})
+        if "error" in response:
+            raise AssertionError(response["error"])
+        text = response["result"]["content"][0]["text"]
+        return json.loads(text)
+
+    try:
+        init = request("initialize", {})
+        assert init["result"]["serverInfo"]["name"] == "ares-mcpd"
+
+        loaded = call(
+            "session.load_rom",
+            {"rom": args.rom, "system": "32x", "base_dir": args.base_dir},
+        )
+        session = loaded["session"]
+        assert loaded["system"] == "Mega 32X"
+
+        enabled = call("trace.enable", {"session": session})
+        assert enabled["enabled"] >= 1
+
+        stepped = call("run.step_frames", {"session": session, "frames": args.frames})
+        assert stepped["frames"] == args.frames
+
+        memories = call("memory.list", {"session": session})["memories"]
+        sdram = next(memory for memory in memories if memory["name"] == "32X SDRAM")
+        assert sdram["size"] > 0
+
+        read = call(
+            "memory.read",
+            {"session": session, "memory": sdram["handle"], "offset": 0, "length": 16},
+        )
+        assert len(read["data"]) == 32
+
+        trace = call("trace.get", {"session": session, "limit": 8})["lines"]
+        assert trace
+        assert any(line["component"] in {"CPU", "SHM", "SHS"} for line in trace)
+
+        bad = request(
+            "tools/call",
+            {"name": "run.step_frames", "arguments": {"session": session, "framse": 1}},
+        )
+        assert "error" in bad
+        message = bad["error"]["message"]
+        assert "framse" in message and "frames" in message and "Accepted arguments" in message
+
+        call("session.shutdown", {"session": session})
+        return 0
+    finally:
+        if proc.stdin:
+            proc.stdin.close()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        if proc.returncode not in (0, None):
+            stderr = proc.stderr.read() if proc.stderr else ""
+            print(stderr, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

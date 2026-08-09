@@ -48,10 +48,12 @@ public:
   auto systemName() const -> std::string;
   auto gameName() const -> std::string;
   auto frameCount() const -> uint64_t;
+  auto rootNode() const -> Node::System;
   auto memories() const -> std::vector<MemoryInfo>;
   auto trace() const -> const std::vector<TraceLine>&;
   auto clearTrace() -> void;
   auto enableInstructionTrace() -> uint32_t;
+  auto disableInstructionTrace() -> uint32_t;
   auto setInput(const std::string& path, int64_t value) -> void;
 
   auto pak(Node::Object node) -> std::shared_ptr<vfs::directory> override;
