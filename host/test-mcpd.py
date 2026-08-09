@@ -95,6 +95,23 @@ def main() -> int:
         assert cdl_stopped["active"] is False
         report.ok(f"logged code/data evidence: code={cdl_status['code_bytes']} data={cdl_status['data_bytes']}")
 
+        graph = call("disasm.export", {"session": session, "format": "json", "max_regions": 20})
+        assert graph["schema"] == "ares.disassembly/1"
+        assert graph["analysis"]["counts"]["code"] == cdl_status["code_bytes"]
+        assert graph["analysis"]["counts"]["data"] == cdl_status["data_bytes"]
+        assert graph["totals"]["regions"] >= graph["totals"]["regions_returned"]
+        assert graph["totals"]["regions_returned"] == len(graph["regions"])
+        assert graph["parse"]["lines_skipped"] == 0
+        assert graph["parse"]["sections_unknown"] == 0
+        assert any(region["kind"] == "code" and region["confidence"] == "observed" for region in graph["regions"])
+        report.ok(f"exported disassembly graph with {graph['totals']['regions']} region(s)")
+
+        listing = call("disasm.export", {"session": session, "format": "text", "max_regions": 5})
+        assert listing["format"] == "text"
+        assert "schema ares.disassembly/1" in listing["listing"]
+        assert "cpu kind confidence start end size" in listing["listing"]
+        report.ok("exported text disassembly listing")
+
         memories = call("memory.list", {"session": session})["memories"]
         sdram = next(memory for memory in memories if memory["name"] == "32X SDRAM")
         cart_rom = next(memory for memory in memories if memory["name"] == "Cartridge ROM")

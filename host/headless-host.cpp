@@ -248,6 +248,72 @@ auto HeadlessHost::codeDataLogStatus() const -> CdlStatus {
   return status;
 }
 
+auto HeadlessHost::codeDataAnalysis(const std::string& cpuFilter, bool includeUnknown) const -> CdlAnalysis {
+  CdlAnalysis analysis;
+  bool haveRange = false;
+
+  auto appendRegion = [&](std::string cpu, std::string kind, std::string confidence, uint64_t start, uint64_t end) {
+    if(end <= start) return;
+    analysis.regions.push_back({std::move(cpu), std::move(kind), std::move(confidence), start, end});
+    if(!haveRange || start < analysis.start) analysis.start = start;
+    if(!haveRange || end > analysis.end) analysis.end = end;
+    haveRange = true;
+  };
+
+  for(auto& [cpu, usage] : cdlUsage) {
+    if(!cpuFilter.empty() && cpu != cpuFilter) continue;
+
+    uint64_t dataBytes = 0;
+    std::vector<std::pair<uint64_t, std::string>> observed;
+    observed.reserve(usage.code.size() + usage.data.size());
+
+    for(auto address : usage.code) observed.push_back({address, "code"});
+    for(auto address : usage.data) {
+      if(usage.code.contains(address)) continue;
+      observed.push_back({address, "data"});
+      ++dataBytes;
+    }
+
+    analysis.cpus.push_back({cpu, usage.code.size(), dataBytes});
+    analysis.codeBytes += usage.code.size();
+    analysis.dataBytes += dataBytes;
+
+    std::sort(observed.begin(), observed.end(), [](auto& lhs, auto& rhs) {
+      if(lhs.first != rhs.first) return lhs.first < rhs.first;
+      return lhs.second < rhs.second;
+    });
+
+    uint64_t previousEnd = 0;
+    bool havePrevious = false;
+    for(size_t index = 0; index < observed.size();) {
+      auto start = observed[index].first;
+      auto end = start + 1;
+      auto kind = observed[index].second;
+      ++index;
+      while(index < observed.size() && observed[index].first == end && observed[index].second == kind) {
+        ++end;
+        ++index;
+      }
+
+      if(includeUnknown && havePrevious && previousEnd < start) {
+        appendRegion(cpu, "unknown", "predicted", previousEnd, start);
+        analysis.unknownBytes += start - previousEnd;
+      }
+      appendRegion(cpu, kind, "observed", start, end);
+      previousEnd = end;
+      havePrevious = true;
+    }
+  }
+
+  std::stable_sort(analysis.regions.begin(), analysis.regions.end(), [](auto& lhs, auto& rhs) {
+    if(lhs.start != rhs.start) return lhs.start < rhs.start;
+    if(lhs.cpu != rhs.cpu) return lhs.cpu < rhs.cpu;
+    return lhs.kind < rhs.kind;
+  });
+
+  return analysis;
+}
+
 auto HeadlessHost::setInput(const std::string& path, int64_t value) -> void {
   inputValues[path] = value;
 }

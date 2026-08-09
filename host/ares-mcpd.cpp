@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -164,6 +165,7 @@ const std::vector<ToolSpec> toolSpecs = {
   {"cdl.stop", {{"session", ArgType::String, true}}},
   {"cdl.status", {{"session", ArgType::String, true}}},
   {"cdl.clear", {{"session", ArgType::String, true}}},
+  {"disasm.export", {{"session", ArgType::String, true}, {"cpu", ArgType::String, false}, {"format", ArgType::String, false}, {"max_regions", ArgType::UInt, false}, {"include_unknown", ArgType::UInt, false}, {"path", ArgType::String, false}}},
 };
 
 auto findTool(const std::string& name) -> const ToolSpec* {
@@ -420,6 +422,7 @@ private:
       session.host.clearCodeDataLog();
       return cdlStatus(session);
     }
+    if(name == "disasm.export") return disasmExport(args, session);
     throw std::runtime_error("unimplemented tool: " + name);
   }
 
@@ -629,6 +632,119 @@ private:
     }
     output += "]}";
     return output;
+  }
+
+  auto addressJson(const std::string& name, uint64_t value) -> std::string {
+    return q(name) + ":" + std::to_string(value) + "," + q(name + "_hex") + ":\"0x" + toHex32(value) + "\"";
+  }
+
+  auto disasmJson(Session& session, const ares::headless::CdlAnalysis& analysis, uint64_t maximumRegions, const std::string& exportPath = {}) -> std::string {
+    auto returned = maximumRegions == 0 ? analysis.regions.size() : std::min<uint64_t>(maximumRegions, analysis.regions.size());
+    std::string output = "{";
+    output += "\"schema\":\"ares.disassembly/1\"";
+    output += ",\"processor\":{\"byte_bit_count\":8,\"pc_width\":32,\"address_bus_mask\":4294967295}";
+    output += ",\"session\":" + q(session.handle);
+    output += ",\"system\":" + q(session.host.systemName());
+    output += ",\"cpus\":[";
+    for(size_t index = 0; index < analysis.cpus.size(); ++index) {
+      if(index) output += ",";
+      output += "{\"id\":" + q(analysis.cpus[index].cpu) + "}";
+    }
+    output += "]";
+    output += ",\"analysis\":{";
+    output += addressJson("start", analysis.start);
+    output += "," + addressJson("end", analysis.end);
+    output += ",\"recorded_items\":" + std::to_string(analysis.codeBytes + analysis.dataBytes);
+    output += ",\"counts\":{";
+    output += "\"code\":" + std::to_string(analysis.codeBytes);
+    output += ",\"predicted_code\":0";
+    output += ",\"offset\":0";
+    output += ",\"predicted_offset\":0";
+    output += ",\"data\":" + std::to_string(analysis.dataBytes);
+    output += ",\"predicted_data\":0";
+    output += ",\"unknown\":" + std::to_string(analysis.unknownBytes);
+    output += ",\"label\":0";
+    output += ",\"predicted_label\":0";
+    output += "}}";
+    output += ",\"regions\":[";
+    for(size_t index = 0; index < returned; ++index) {
+      auto& region = analysis.regions[index];
+      if(index) output += ",";
+      output += "{\"kind\":" + q(region.kind);
+      output += ",\"cpu\":" + q(region.cpu);
+      output += "," + addressJson("start", region.start);
+      output += ",\"size\":" + std::to_string(region.end - region.start);
+      output += "," + addressJson("end", region.end);
+      output += ",\"confidence\":" + q(region.confidence);
+      output += "}";
+    }
+    output += "]";
+    output += ",\"jump_tables\":[]";
+    output += ",\"labels\":[]";
+    output += ",\"totals\":{\"regions\":" + std::to_string(analysis.regions.size())
+      + ",\"regions_returned\":" + std::to_string(returned)
+      + ",\"jump_tables\":0,\"labels\":0}";
+    output += ",\"truncated\":" + std::string(returned < analysis.regions.size() ? "true" : "false");
+    if(returned < analysis.regions.size()) {
+      output += ",\"truncated_note\":\"the regions array was capped; raise max_regions or pass path to write the full export\"";
+    }
+    output += ",\"parse\":{\"source\":\"ares cdl\",\"lines_skipped\":0,\"sections_unknown\":0,\"warnings\":[]}";
+    if(!exportPath.empty()) output += ",\"path\":" + q(exportPath);
+    output += "}";
+    return output;
+  }
+
+  auto disasmText(const ares::headless::CdlAnalysis& analysis, uint64_t maximumRegions) -> std::string {
+    auto returned = maximumRegions == 0 ? analysis.regions.size() : std::min<uint64_t>(maximumRegions, analysis.regions.size());
+    std::ostringstream out;
+    out << "schema ares.disassembly/1\n";
+    out << "recorded code=" << analysis.codeBytes << " data=" << analysis.dataBytes << " unknown=" << analysis.unknownBytes << "\n";
+    out << "regions total=" << analysis.regions.size() << " returned=" << returned << "\n";
+    out << "cpu kind confidence start end size\n";
+    for(size_t index = 0; index < returned; ++index) {
+      auto& region = analysis.regions[index];
+      out << region.cpu << ' '
+          << region.kind << ' '
+          << region.confidence << ' '
+          << "0x" << toHex32(region.start) << ' '
+          << "0x" << toHex32(region.end) << ' '
+          << (region.end - region.start) << "\n";
+    }
+    return out.str();
+  }
+
+  auto writeExportFile(const std::string& path, const std::string& content) -> void {
+    auto outputPath = std::filesystem::path(path);
+    if(auto parent = outputPath.parent_path(); !parent.empty()) std::filesystem::create_directories(parent);
+    std::ofstream file(outputPath, std::ios::binary);
+    if(!file) throw std::runtime_error("failed to open export path: " + path);
+    file << content;
+    if(!file) throw std::runtime_error("failed to write export path: " + path);
+  }
+
+  auto disasmExport(nall::Markup::Node args, Session& session) -> std::string {
+    auto cpu = parseString(args, "cpu");
+    auto format = parseString(args, "format", "json");
+    auto maximumRegions = parseUInt(args, "max_regions", 512);
+    auto includeUnknown = parseUInt(args, "include_unknown", 0) != 0;
+    auto path = parseString(args, "path");
+    auto analysis = session.host.codeDataAnalysis(cpu, includeUnknown);
+
+    if(format == "json") {
+      if(!path.empty()) writeExportFile(path, disasmJson(session, analysis, 0));
+      return disasmJson(session, analysis, maximumRegions, path);
+    }
+
+    if(format == "text") {
+      auto listing = disasmText(analysis, maximumRegions);
+      if(!path.empty()) writeExportFile(path, disasmText(analysis, 0));
+      return "{\"format\":\"text\",\"regions\":" + std::to_string(analysis.regions.size())
+        + ",\"regions_returned\":" + std::to_string(maximumRegions == 0 ? analysis.regions.size() : std::min<uint64_t>(maximumRegions, analysis.regions.size()))
+        + (path.empty() ? "" : ",\"path\":" + q(path))
+        + ",\"listing\":" + q(listing) + "}";
+    }
+
+    throw std::runtime_error("unsupported disasm.export format: " + format);
   }
 };
 

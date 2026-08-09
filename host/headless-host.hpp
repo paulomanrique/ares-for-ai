@@ -50,6 +50,24 @@ struct CdlStatus {
   std::vector<CdlCpuStatus> cpus;
 };
 
+struct CdlRegion {
+  std::string cpu;
+  std::string kind;
+  std::string confidence;
+  uint64_t start = 0;
+  uint64_t end = 0;
+};
+
+struct CdlAnalysis {
+  uint64_t codeBytes = 0;
+  uint64_t dataBytes = 0;
+  uint64_t unknownBytes = 0;
+  uint64_t start = 0;
+  uint64_t end = 0;
+  std::vector<CdlCpuStatus> cpus;
+  std::vector<CdlRegion> regions;
+};
+
 struct LoadOptions {
   std::string romPath;
   std::string biosPath;
@@ -80,6 +98,7 @@ public:
   auto stopCodeDataLog() -> void;
   auto clearCodeDataLog() -> void;
   auto codeDataLogStatus() const -> CdlStatus;
+  auto codeDataAnalysis(const std::string& cpuFilter = {}, bool includeUnknown = false) const -> CdlAnalysis;
   auto setInput(const std::string& path, int64_t value) -> void;
 
   auto pak(Node::Object node) -> std::shared_ptr<vfs::directory> override;
