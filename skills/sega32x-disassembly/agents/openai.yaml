@@ -1,0 +1,3 @@
+interface:
+  display_name: "Sega 32X Disassembly"
+  short_description: "Map 32X, Mega CD, and 32X CD code/data with ares MCP"

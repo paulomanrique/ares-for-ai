@@ -6,6 +6,7 @@
 !/ares
 !/desktop-ui
 !/host
+!/skills
 !/hiro
 !/cmake
 !/libco
@@ -19,9 +20,13 @@
 !/GNUMakefile
 !/LICENSE
 !/README.md
+!/AGENTS.md
 !.editorconfig
 !.gitignore
 !.gitattributes
+
+__pycache__/
+*.pyc
 !.gersemirc
 !deps.json
 !CMakeLists.txt

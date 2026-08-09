@@ -1,87 +1,204 @@
-<img src="https://github.com/ares-emulator/ares/blob/master/ares/ares/resource/logo@2x.png" width="350"/>
+# ares-for-ai
 
-[![License: ISC](https://img.shields.io/badge/License-ISC-blue.svg)](https://github.com/higan-emu/ares/blob/master/LICENSE)
+`ares-for-ai` is a fork of the [ares emulator](https://github.com/ares-emulator/ares)
+with a Linux headless host and a JSON-RPC/MCP daemon for AI agents.
 
-**ares** is a multi-system emulator that began development on October 14th, 2004.
-It is a descendant of [higan](https://github.com/higan-emu/higan) and [bsnes](https://github.com/bsnes-emu/bsnes/), and focuses on accuracy and preservation.
+The initial scope is deliberately narrow:
 
-It's worth noting that ares takes some uncommon design approaches that essentially trade speed for code clarity. We avoid state machines and bitmasks (when possible). Most cores end up being half the amount of code, but slower. The code is clearer and less spaghettified, especially for systems with lots of processors. C bitfields being non-portable incurs a speedhit. Windows also has a speedhit over Linux due to its ABI needing more instructions to switch contexts.
+- Sega 32X cartridges
+- Mega CD / Sega CD discs
+- 32X CD discs
 
-Official Releases
------------------
+For base Mega Drive / Genesis work, use a Mega Drive-focused debugger instead. This fork
+exists for the 32X and CD hardware where an agent-drivable debugger is otherwise missing.
 
-Official releases are available from
-[the ares website](https://ares-emu.net).
+If you are an LLM, read this first: [AGENTS.md](AGENTS.md).
 
-Nightly Builds
---------------
+## Status
 
-Automated, untested builds of ares are available for Windows and macOS as a [pre-release](https://github.com/ares-emulator/ares/releases/tag/nightly). 
-Only the latest nightly build is kept.
+Validated locally:
 
-Building ares
--------------
+- Headless build of `libares.a`, `libmia.a`, `ares-probe`, and `ares-mcpd` without GTK,
+  X11, SDL, OpenGL, `ruby`, `hiro`, or the desktop UI.
+- Generated deterministic 32X test ROM via [tests/rom/make_test_rom.py](tests/rom/make_test_rom.py).
+- 32X cartridge loading, memory nodes including `Cartridge ROM`, SH-2 register reads,
+  structured trace, breakpoints, and execution-guided code/data logging.
+- Mega CD and 32X CD loading with real user-provided BIOS and CHD media.
 
-ares supports building on Windows, macOS, and various Linux/BSD distributions. See build instructions for:
+Important 32X note:
 
-* [Windows](https://github.com/ares-emulator/ares/wiki/Build-Instructions-For-Windows)
-* [macOS](https://github.com/ares-emulator/ares/wiki/Build-Instructions-For-macOS)
-* [Linux](https://github.com/ares-emulator/ares/wiki/Build-Instructions-For-Linux)
-* [BSD](https://github.com/ares-emulator/ares/wiki/Build-Instructions-For-BSD)
+- Older `headless-mcp` builds at commit `c98eceef0` have a fork regression in SH-2
+  byte-read instrumentation. Pure 32X cartridge CDL from that build is invalid.
+- Builds that include PR #1 / commit `4d493b70e` or later contain the byte-read fix.
+  With that fix, five real 32X cartridges were verified to leave the previous handoff
+  loop, and two were verified to progress over time.
 
-Command-line options
---------------------
+BIOS files, CHD images, ROMs, CUE/BIN sets, and ISOs are user-provided. They are not
+included in this repository.
 
-When started from the command-line, ares accepts a few options.
+## What Changed From Upstream ares
 
+The upstream ares source and history are preserved. The `upstream` remote should continue
+to point at `https://github.com/ares-emulator/ares`.
+
+This fork adds:
+
+- `host/`: a headless `ares::Platform` implementation, `ares-probe`, `ares-mcpd`, and
+  debug access helpers.
+- `skills/`: AI-agent usage guides and a small Python MCP client.
+- `tests/rom/make_test_rom.py`: a deterministic generated 32X ROM for local MCP tests.
+- Debug hooks in `ares/md/` for structured trace, CPU/register access, breakpoints,
+  cartridge ROM memory exposure, and execution-guided code/data logging.
+- A CMake option, `ARES_BUILD_GUI`, defaulting off in this fork, so GUI dependencies are
+  not configured unless requested.
+
+The upstream ares license is preserved in [LICENSE](LICENSE). Additional files in this
+fork are distributed under the same ISC license unless stated otherwise in the file.
+
+## Build
+
+Requirements:
+
+- CMake
+- Ninja
+- A C++ compiler supported by ares
+
+Headless build:
+
+```sh
+cmake -B build -G Ninja \
+  -DARES_CORES=md \
+  -DARES_SKIP_DEPS=ON \
+  -DARES_BUILD_LOCAL=OFF
+ninja -C build -j2
 ```
-Usage: ./ares [options] game(s)
 
-  --help                 Displays available options and exit
-  --version              Displays the version string of the application
-  --terminal             Create new terminal window (Windows only)
-  --fullscreen           Start in full screen mode
-  --pseudofullscreen     Start in pseudo full screen mode
-  --kiosk                Start in minimal UI mode (implies --no-file-prompt)
-  --system system        Specify the system name
-  --shader shader        Specify a slang shader to load (requires OpenGL or Metal)
-  --setting name=value   Specify a value for a setting
-  --dump-all-settings    Show a list of all existing settings and exit
-  --no-file-prompt       Do not prompt to load (optional) additional roms (eg: 64DD)
-  --settings-file path   Specify a settings file override (settings.bml)
-  --save-state slot      Specify a save state slot to load (1-9)
+Expected outputs:
+
+- `build/ares/libares.a`
+- `build/mia/libmia.a`
+- `build/host/ares-probe`
+- `build/host/ares-mcpd`
+
+Use `-j2` on memory-constrained machines. Higher parallelism can thrash during emulator
+builds.
+
+## Quick Smoke Test
+
+Generate a test ROM and run the MCP test:
+
+```sh
+mkdir -p build/test-roms
+python3 tests/rom/make_test_rom.py build/test-roms/minimal.32x
+python3 host/test-mcpd.py \
+  --daemon build/host/ares-mcpd \
+  --rom build/test-roms/minimal.32x \
+  --base-dir /tmp/ares-mcp-test \
+  --frames 60
 ```
 
-The --system option is useful when the system type cannot be auto-detected.
---fullscreen will only have an effect if a game is also passed in argument.
+The test prints each assertion it verifies and exits non-zero on failure. It also has a
+negative-control mode:
 
-Example:
-`ares --system MSX examples.rom --fullscreen`
+```sh
+python3 host/test-mcpd.py \
+  --daemon build/host/ares-mcpd \
+  --rom build/test-roms/minimal.32x \
+  --base-dir /tmp/ares-mcp-negative \
+  --frames 60 \
+  --negative-control
+```
 
-Specifying multiple games allows for multi-cart support.  For example, to load
-the Super GameBoy BIOS and a game in one command (to avoid a file prompt), you 
-can do:
+The negative control should fail with `AssertionError` and exit `1`.
 
-`ares "Super GameBoy.sfc" "Super Mario Land.gb"`
+## Using `ares-probe`
 
-The --no-file-prompt option is useful if you wish to launch a game from CLI
-without being prompted to load additional roms. For example, some Nintendo 64 
-games optionally support 64DD expansion disks, so this option can be used to
-suppress the "64DD Disk" file dialog, and assume any secondary content is 
-disconnected.
+`ares-probe` is a one-shot proof binary:
 
-High-level Components
----------------------
+```sh
+build/host/ares-probe --system 32x --rom /path/to/game.32x --frames 60
+build/host/ares-probe --system mcd --bios /path/to/mega-cd-bios.bin --rom /path/to/game.chd --frames 60
+build/host/ares-probe --system 32xcd --bios /path/to/mega-cd-bios.bin --rom /path/to/game.chd --frames 60
+```
 
-* __ares__:       emulator cores and component implementations
-* __desktop-ui__: main GUI implementation for this project
-* __hiro__:       cross-platform GUI toolkit that utilizes native APIs on supported platforms
-* __nall__:       Near's alternative to the C++ standard library
-* __ruby__:       interface between a hiro application and platform-specific APIs for emulator video, audio, and input
-* __mia__:        internal ROM database and ROM/image loader
-* __libco__:      cooperative multithreading library
+Mega CD and 32X CD require a Mega CD BIOS image. 32X cartridges do not.
 
-Contributing
-------------
+## Using `ares-mcpd`
 
-Please join our discord to chat with other ares developers: https://discord.com/invite/gz2quhk2kv
+`ares-mcpd` speaks JSON-RPC 2.0 over newline-delimited stdio and supports the MCP methods
+`initialize`, `tools/list`, `tools/call`, and `ping`.
+
+Start it directly:
+
+```sh
+build/host/ares-mcpd
+```
+
+Or use the bundled Python helper from
+[skills/sega32x-emulator/scripts/ares_client.py](skills/sega32x-emulator/scripts/ares_client.py):
+
+```python
+from ares_client import Ares
+
+with Ares() as ares:
+    ares.load_rom("/path/to/game.32x", system="32x")
+    ares.tool("run.step_frames", frames=60)
+    print(ares.tool("cpu.registers", cpu="sh2-master")["registers"])
+```
+
+The helper accepts:
+
+- `ARES_FOR_AI_REPO`: repository root. Defaults to the root containing the script.
+- `ARES_MCPD`: path to `ares-mcpd`. Defaults to `$ARES_FOR_AI_REPO/build/host/ares-mcpd`.
+- `ARES_MCD_BIOS`: optional Mega CD BIOS path for examples that load CD media.
+- `ARES_MCD_CHD`: optional Mega CD CHD path for examples.
+- `ARES_32XCD_CHD`: optional 32X CD CHD path for examples.
+
+## MCP Tool Surface
+
+The daemon exposes:
+
+- `session.load_rom`, `session.info`, `session.reset`, `session.shutdown`
+- `run.step_frames`, `run.status`
+- `memory.list`, `memory.read`, `memory.write`
+- `cpu.list`, `cpu.registers`
+- `device.m32x_status`
+- `breakpoint.create`, `breakpoint.list`, `breakpoint.delete`
+- `trace.enable`, `trace.disable`, `trace.get`, `trace.clear`
+- `cdl.start`, `cdl.stop`, `cdl.status`, `cdl.clear`
+- `disasm.export`
+
+Tool arguments are validated centrally. Unknown arguments are rejected with an error that
+names the bad argument, suggests the closest valid argument, and lists accepted arguments.
+
+## Skills
+
+Bundled skills live in [skills/](skills):
+
+- [skills/sega32x-emulator](skills/sega32x-emulator): loading, running, memory, CPUs,
+  trace, and the Python client.
+- [skills/sega32x-debug](skills/sega32x-debug): breakpoints, register inspection, and
+  debugging by symptom.
+- [skills/sega32x-disassembly](skills/sega32x-disassembly): execution-guided code/data
+  logging and `ares.disassembly/1` exports.
+
+These skills are self-contained and avoid machine-specific paths. Provide firmware and
+media paths with environment variables or explicit tool arguments.
+
+## Known Limits
+
+- One active emulation session per `ares-mcpd` process. The ares Mega Drive core uses
+  global singleton state; run one daemon process per concurrent agent.
+- `run.step_frames` is synchronous and frame-granular. There is no generic sub-frame step.
+- Memory tools expose flat debugger memory nodes, not CPU bus views.
+- No bus watchpoint MCP tools yet.
+- Code/data logging records observed execution and reads. It does not yet reconstruct
+  jump tables, assign labels, or predict unobserved code.
+- `ares-probe` always enables instruction trace, so its wall time is not representative of
+  no-trace MCP stepping.
+
+## Privacy
+
+Do not commit ROMs, BIOS images, CHD/CUE/BIN/ISO media, private trace logs, local library
+paths, credentials, hostnames, or internal IP addresses. Public validation should use the
+generated ROM or refer to user-provided media without publishing paths.
