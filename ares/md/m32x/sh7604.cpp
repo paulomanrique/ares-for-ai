@@ -38,6 +38,13 @@ auto M32X::SH7604::main() -> void {
     #undef raise
   }
 
+  auto pc = regs.PC - 4;
+  auto cpuNamespace = this == &m32x.shm ? 0x1'0000'0000ull : 0x2'0000'0000ull;
+  if(!nall::GDB::server.reportPC(cpuNamespace | pc)) {
+    scheduler.exit(Event::Step);
+    return;
+  }
+
   SH2::instruction();
   SH2::intc.run();
   SH2::dmac.run();

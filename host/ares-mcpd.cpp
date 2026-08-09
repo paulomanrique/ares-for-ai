@@ -2,6 +2,7 @@
 #include "md-debug-access.hpp"
 
 #include <nall/string/markup/json.hpp>
+#include <nall/gdb/server.hpp>
 
 #include <algorithm>
 #include <cerrno>
@@ -152,6 +153,9 @@ const std::vector<ToolSpec> toolSpecs = {
   {"memory.write", {{"session", ArgType::String, true}, {"memory", ArgType::String, true}, {"offset", ArgType::UInt, true}, {"data", ArgType::HexString, true}}},
   {"cpu.list", {{"session", ArgType::String, true}}},
   {"cpu.registers", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}}},
+  {"breakpoint.create", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}, {"address", ArgType::UInt, true}}},
+  {"breakpoint.list", {{"session", ArgType::String, true}}},
+  {"breakpoint.delete", {{"session", ArgType::String, true}, {"breakpoint", ArgType::String, true}}},
   {"trace.enable", {{"session", ArgType::String, true}}},
   {"trace.disable", {{"session", ArgType::String, true}}},
   {"trace.get", {{"session", ArgType::String, true}, {"limit", ArgType::UInt, false}}},
@@ -254,6 +258,14 @@ struct MemoryHandle {
   ares::Node::Debugger::Memory memory;
 };
 
+struct BreakpointHandle {
+  std::string handle;
+  std::string session;
+  std::string cpu;
+  uint64_t address = 0;
+  uint64_t encodedAddress = 0;
+};
+
 class Daemon {
 public:
   auto dispatch(nall::Markup::Node request) -> std::string {
@@ -270,6 +282,7 @@ private:
   uint64_t nextHandle = 1;
   std::map<std::string, std::unique_ptr<Session>> sessions;
   std::map<std::string, MemoryHandle> memories;
+  std::map<std::string, BreakpointHandle> breakpoints;
 
   auto newHandle(const char* prefix) -> std::string {
     return std::string{prefix} + std::to_string(nextHandle++);
@@ -344,11 +357,14 @@ private:
     if(name == "session.info") return sessionInfo(session);
     if(name == "session.reset") {
       session.host.reset();
+      nall::GDB::server.resume();
       return "{\"ok\":true}";
     }
     if(name == "session.shutdown") {
       session.host.unload();
       sessions.erase(sessionHandle);
+      breakpoints.clear();
+      nall::GDB::server.reset();
       return "{\"ok\":true}";
     }
     if(name == "run.step_frames") {
@@ -362,7 +378,7 @@ private:
         throw;
       }
       session.running = false;
-      return "{\"frames\":" + std::to_string(session.host.frameCount()) + "}";
+      return "{\"frames\":" + std::to_string(session.host.frameCount()) + ",\"breakpoint_hit\":" + breakpointHitJson(session.handle) + "}";
     }
     if(name == "run.status") {
       return "{\"running\":" + std::string(session.running ? "true" : "false") + ",\"frames\":" + std::to_string(session.host.frameCount()) + "}";
@@ -372,6 +388,9 @@ private:
     if(name == "memory.write") return memoryWrite(args, session);
     if(name == "cpu.list") return cpuList();
     if(name == "cpu.registers") return cpuRegisters(parseString(args, "cpu"));
+    if(name == "breakpoint.create") return breakpointCreate(args, session);
+    if(name == "breakpoint.list") return breakpointList(session);
+    if(name == "breakpoint.delete") return breakpointDelete(args, session);
     if(name == "trace.enable") return "{\"enabled\":" + std::to_string(session.host.enableInstructionTrace()) + "}";
     if(name == "trace.disable") return "{\"disabled\":" + std::to_string(session.host.disableInstructionTrace()) + "}";
     if(name == "trace.get") return traceGet(args, session);
@@ -475,6 +494,77 @@ private:
     }
     output += "]}";
     return output;
+  }
+
+  auto encodeBreakpointAddress(const std::string& cpu, uint64_t address) -> uint64_t {
+    if(cpu == "m68k") return address & 0x00ff'ffffull;
+    if(cpu == "mcd-m68k") return 0x0100'0000ull | (address & 0x00ff'ffffull);
+    if(cpu == "sh2-master") return 0x1'0000'0000ull | (address & 0xffff'ffffull);
+    if(cpu == "sh2-slave") return 0x2'0000'0000ull | (address & 0xffff'ffffull);
+    throw std::runtime_error("invalid cpu for breakpoint: " + cpu);
+  }
+
+  auto breakpointJson(const BreakpointHandle& breakpoint) -> std::string {
+    return "{\"handle\":" + q(breakpoint.handle)
+      + ",\"cpu\":" + q(breakpoint.cpu)
+      + ",\"address\":" + std::to_string(breakpoint.address)
+      + ",\"display\":\"0x" + toHex32(breakpoint.address)
+      + "\",\"hit\":" + std::string(nall::GDB::server.isHalted() && nall::GDB::server.currentAddress() == breakpoint.encodedAddress ? "true" : "false")
+      + "}";
+  }
+
+  auto toHex32(uint64_t value) -> std::string {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out(8, '0');
+    for(int shift = 28, index = 0; shift >= 0; shift -= 4, ++index) out[index] = digits[(value >> shift) & 15];
+    return out;
+  }
+
+  auto breakpointHitJson(const std::string& sessionHandle) -> std::string {
+    if(!nall::GDB::server.isHalted()) return "null";
+    auto current = nall::GDB::server.currentAddress();
+    for(auto& [handle, breakpoint] : breakpoints) {
+      if(breakpoint.session == sessionHandle && breakpoint.encodedAddress == current) return breakpointJson(breakpoint);
+    }
+    return "{\"address\":" + std::to_string(current) + "}";
+  }
+
+  auto breakpointCreate(nall::Markup::Node args, Session& session) -> std::string {
+    auto cpu = parseString(args, "cpu");
+    auto address = parseUInt(args, "address");
+    auto encoded = encodeBreakpointAddress(cpu, address);
+    auto handle = newHandle("b");
+    BreakpointHandle breakpoint{handle, session.handle, cpu, address, encoded};
+    breakpoints.emplace(handle, breakpoint);
+    nall::GDB::server.addBreakpoint(encoded);
+    ares::headless::mddebug::setSh2Recompiler(false);
+    return breakpointJson(breakpoint);
+  }
+
+  auto breakpointList(Session& session) -> std::string {
+    std::string output = "{\"breakpoints\":[";
+    bool first = true;
+    for(auto& [handle, breakpoint] : breakpoints) {
+      if(breakpoint.session != session.handle) continue;
+      if(!first) output += ",";
+      first = false;
+      output += breakpointJson(breakpoint);
+    }
+    output += "]}";
+    return output;
+  }
+
+  auto breakpointDelete(nall::Markup::Node args, Session& session) -> std::string {
+    auto handle = parseString(args, "breakpoint");
+    auto found = breakpoints.find(handle);
+    if(found == breakpoints.end() || found->second.session != session.handle) {
+      throw std::runtime_error("invalid or stale breakpoint handle: " + handle);
+    }
+    nall::GDB::server.removeBreakpoint(found->second.encodedAddress);
+    nall::GDB::server.resume();
+    breakpoints.erase(found);
+    if(breakpoints.empty()) ares::headless::mddebug::setSh2Recompiler(true);
+    return "{\"ok\":true}";
   }
 
   auto traceGet(nall::Markup::Node args, Session& session) -> std::string {

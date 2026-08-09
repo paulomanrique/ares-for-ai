@@ -101,6 +101,11 @@ class Server : public nall::TCPText::Server {
     }
     auto hasBreakpointAt(u64 pc) const -> bool;
     auto hasWatchpoints() const -> bool;
+    auto addBreakpoint(u64 pc) -> void;
+    auto removeBreakpoint(u64 pc) -> bool;
+    auto breakpointAddresses() const -> std::vector<u64>;
+    auto resume() -> void;
+    auto currentAddress() const -> u64 { return currentPC; }
     
     auto getPcOverride() const { return pcOverride; };
 

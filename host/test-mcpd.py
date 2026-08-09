@@ -84,6 +84,16 @@ def main() -> int:
             assert "pc" in by_name and by_name["pc"]["display"].startswith("0x")
             assert "r0" in by_name
 
+        breakpoint = call(
+            "breakpoint.create",
+            {"session": session, "cpu": "sh2-slave", "address": 0x18C},
+        )
+        hit = call("run.step_frames", {"session": session, "frames": args.frames})["breakpoint_hit"]
+        assert hit and hit["handle"] == breakpoint["handle"]
+        listed_breakpoints = call("breakpoint.list", {"session": session})["breakpoints"]
+        assert listed_breakpoints and listed_breakpoints[0]["hit"] is True
+        call("breakpoint.delete", {"session": session, "breakpoint": breakpoint["handle"]})
+
         trace = call("trace.get", {"session": session, "limit": 8})["lines"]
         assert trace
         assert any(line["component"] in {"CPU", "SHM", "SHS"} for line in trace)

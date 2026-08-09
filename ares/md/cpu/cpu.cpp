@@ -1,4 +1,5 @@
 #include <md/md.hpp>
+#include <nall/gdb/server.hpp>
 
 namespace ares::MegaDrive {
 
@@ -53,6 +54,12 @@ auto CPU::main() -> void {
       vdp.irq.acknowledge(2);
       return interrupt(Vector::Level2, 2);
     }
+  }
+
+  auto pc = (u32)r.pc - 4;
+  if(!nall::GDB::server.reportPC(pc)) {
+    scheduler.exit(Event::Step);
+    return;
   }
 
   debugger.instruction();

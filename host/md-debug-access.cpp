@@ -100,4 +100,8 @@ auto registers(const std::string& cpu) -> std::vector<RegisterValue> {
   throw std::runtime_error("invalid or unavailable cpu id: " + cpu);
 }
 
+auto setSh2Recompiler(bool enabled) -> void {
+  MegaDrive::option("Recompiler", enabled ? "true" : "false");
+}
+
 }

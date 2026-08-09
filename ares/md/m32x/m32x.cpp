@@ -1,4 +1,5 @@
 #include <md/md.hpp>
+#include <nall/gdb/server.hpp>
 
 namespace ares::MegaDrive {
 

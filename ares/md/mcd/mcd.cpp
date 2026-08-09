@@ -1,4 +1,5 @@
 #include <md/md.hpp>
+#include <nall/gdb/server.hpp>
 #include <string.h>
 #include <string>
 #include <optional>
@@ -152,6 +153,12 @@ auto MCD::main() -> void {
       prefetch();
       return;
     }
+  }
+
+  auto pc = 0x0100'0000ull | ((u32)r.pc - 4);
+  if(!nall::GDB::server.reportPC(pc)) {
+    scheduler.exit(Event::Step);
+    return;
   }
 
   debugger.instruction();

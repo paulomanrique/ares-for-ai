@@ -83,7 +83,7 @@ namespace nall::GDB {
   }
 
   auto Server::reportPC(u64 pc) -> bool {
-    if(!hasActiveClient)return true;
+    if(!hasActiveClient && breakpoints.empty() && !forceHalt && !singleStepActive)return true;
 
     currentPC = pc;
     bool needHalts = forceHalt || std::ranges::find(breakpoints, pc) != breakpoints.end();
@@ -91,10 +91,11 @@ namespace nall::GDB {
     if(needHalts) {
       forceHalt = true; // breakpoints may get deleted after a signal, but we have to stay stopped
 
-      if(!haltSignalSent) {
+      if(hasActiveClient && !haltSignalSent) {
         haltSignalSent = true;
         sendSignal(Signal::TRAP);
       }
+      if(!hasActiveClient) haltSignalSent = true;
     }
 
     if(singleStepActive) {
@@ -106,13 +107,34 @@ namespace nall::GDB {
   }
 
   auto Server::hasBreakpointAt(u64 pc) const -> bool {
-    if(!hasActiveClient) return false;
     return std::ranges::find(breakpoints, pc) != breakpoints.end();
   }
 
   auto Server::hasWatchpoints() const -> bool {
     if(!hasActiveClient) return false;
     return !watchpointRead.empty() || !watchpointWrite.empty();
+  }
+
+  auto Server::addBreakpoint(u64 pc) -> void {
+    if(std::ranges::find(breakpoints, pc) == breakpoints.end()) {
+      breakpoints.push_back(pc);
+      if(hooks.emuCacheInvalidate) hooks.emuCacheInvalidate(pc);
+    }
+  }
+
+  auto Server::removeBreakpoint(u64 pc) -> bool {
+    auto size = breakpoints.size();
+    std::erase(breakpoints, pc);
+    if(breakpoints.empty()) resumeProgram();
+    return breakpoints.size() != size;
+  }
+
+  auto Server::breakpointAddresses() const -> std::vector<u64> {
+    return breakpoints;
+  }
+
+  auto Server::resume() -> void {
+    resumeProgram();
   }
 
   /**

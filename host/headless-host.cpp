@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <nall/gdb/server.hpp>
 #include <stdexcept>
 
 namespace ares::MegaDrive {
@@ -140,7 +141,9 @@ auto HeadlessHost::reset() -> void {
 auto HeadlessHost::stepFrames(uint32_t frameCount) -> void {
   if(!root) throw std::runtime_error("no ROM loaded");
   for(uint32_t frame : range(frameCount)) {
+    if(nall::GDB::server.isHalted()) return;
     root->run();
+    if(nall::GDB::server.isHalted()) return;
     ++frames;
   }
 }
