@@ -177,7 +177,7 @@ auto HeadlessHost::memories() const -> std::vector<MemoryInfo> {
   return result;
 }
 
-auto HeadlessHost::trace() const -> const std::vector<TraceLine>& {
+auto HeadlessHost::trace() const -> const std::deque<TraceLine>& {
   return traceLines;
 }
 
@@ -221,7 +221,7 @@ auto HeadlessHost::pak(Node::Object node) -> std::shared_ptr<vfs::directory> {
 }
 
 auto HeadlessHost::log(Node::Debugger::Tracer::Tracer tracer, string_view message) -> void {
-  if(traceLines.size() >= 4096) traceLines.erase(traceLines.begin());
+  if(traceLines.size() >= 4096) traceLines.pop_front();
   traceLines.push_back({
     tracer ? std::string{tracer->component()} : std::string{},
     std::string{message},

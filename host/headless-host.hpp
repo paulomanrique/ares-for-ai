@@ -3,6 +3,7 @@
 #include <mia/mia.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -50,7 +51,7 @@ public:
   auto frameCount() const -> uint64_t;
   auto rootNode() const -> Node::System;
   auto memories() const -> std::vector<MemoryInfo>;
-  auto trace() const -> const std::vector<TraceLine>&;
+  auto trace() const -> const std::deque<TraceLine>&;
   auto clearTrace() -> void;
   auto enableInstructionTrace() -> uint32_t;
   auto disableInstructionTrace() -> uint32_t;
@@ -73,7 +74,7 @@ private:
   std::shared_ptr<mia::Pak> discPak;
   SystemKind loadedSystem = SystemKind::MegaDrive;
   uint64_t frames = 0;
-  std::vector<TraceLine> traceLines;
+  std::deque<TraceLine> traceLines;
   std::vector<std::string> statusLines;
   std::map<std::string, int64_t> inputValues;
 };

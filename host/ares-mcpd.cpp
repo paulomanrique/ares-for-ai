@@ -365,6 +365,7 @@ private:
       sessions.erase(sessionHandle);
       breakpoints.clear();
       nall::GDB::server.reset();
+      ares::headless::mddebug::setSh2Recompiler(true);
       return "{\"ok\":true}";
     }
     if(name == "run.step_frames") {
@@ -405,6 +406,10 @@ private:
     if(!sessions.empty()) {
       throw std::runtime_error("this daemon supports one active ares core; start another ares-mcpd process for concurrent sessions");
     }
+
+    breakpoints.clear();
+    nall::GDB::server.reset();
+    ares::headless::mddebug::setSh2Recompiler(true);
 
     auto session = std::make_unique<Session>();
     session->handle = newHandle("s");
