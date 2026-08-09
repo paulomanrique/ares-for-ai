@@ -1,18 +1,32 @@
 auto MCD::read(n1 upper, n1 lower, n24 address, n16 data) -> n16 {
+  auto original = address;
+  auto recordRead = [&] {
+    if(debugHooks.readEnabled && debugHooks.read) {
+      DebugReadEvent event{DebugCPU::MegaCDM68K, (u64)original, clock(), upper, lower};
+      debugHooks.read(debugHooks.context, event);
+    }
+  };
+
   if(address >= 0x000000 && address <= 0x07ffff) {
-    return pram[address >> 1];
+    data = pram[address >> 1];
+    recordRead();
+    return data;
   }
 
   if(address >= 0x080000 && address <= 0x0bffff) {
     if(io.wramMode == 0) {
       if(io.wramSwitch == 0) return data;
       address = (n18)address >> 1;
-      return wram[address];
+      data = wram[address];
+      recordRead();
+      return data;
     } else {
       // dot-mapped window
       n4 ofs = address.bit(1) ? 0 : 8; // low/high byte selector
       address = (n17)(address >> 1) & ~1 | !io.wramSelect;
-      return wram[address].bit(4+ofs,7+ofs) << 8 | wram[address].bit(0+ofs,3+ofs);
+      data = wram[address].bit(4+ofs,7+ofs) << 8 | wram[address].bit(0+ofs,3+ofs);
+      recordRead();
+      return data;
     }
     return data;
   }
@@ -20,28 +34,38 @@ auto MCD::read(n1 upper, n1 lower, n24 address, n16 data) -> n16 {
   if(address >= 0x0c0000 && address <= 0x0dffff) {
     if(io.wramMode == 1) {
       address = (n17)address & ~1 | !io.wramSelect;
-      return wram[address];
+      data = wram[address];
+      recordRead();
+      return data;
     }
     return data;
   }
 
   if(MegaLD() && address >= 0xfd0000 && address <= 0xfdffff) {
     if (!lower) return data;
-    return ld.read(address | 0x1);
+    data = ld.read(address | 0x1);
+    recordRead();
+    return data;
   }
 
   if(address >= 0xfe0000 && address <= 0xfeffff) {
     if(!lower) return data;
-    return bram.read(address >> 1);
+    data = bram.read(address >> 1);
+    recordRead();
+    return data;
   }
 
   if(address >= 0xff0000 && address <= 0xff7fff) {
     if(!lower) return data;
-    return pcm.read(address >> 1, data);
+    data = pcm.read(address >> 1, data);
+    recordRead();
+    return data;
   }
 
   if(address >= 0xff8000 && address <= 0xffffff) {
-    return readIO(upper, lower, address, data);
+    data = readIO(upper, lower, address, data);
+    recordRead();
+    return data;
   }
 
   return data;  //unreachable

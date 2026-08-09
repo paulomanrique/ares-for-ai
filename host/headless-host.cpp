@@ -49,6 +49,7 @@ auto HeadlessHost::load(const LoadOptions& options) -> bool {
   loadedSystem = options.system;
   frames = 0;
   traceLines.clear();
+  clearCodeDataLog();
   statusLines.clear();
 
   auto base = ensureTrailingSlash(options.baseDirectory.empty() ? ".ares-headless/" : options.baseDirectory);
@@ -138,6 +139,7 @@ auto HeadlessHost::unload() -> void {
 auto HeadlessHost::reset() -> void {
   if(root) root->power(true);
   frames = 0;
+  for(auto& [cpu, usage] : cdlUsage) usage.previousM68kPc.reset();
 }
 
 auto HeadlessHost::stepFrames(uint32_t frameCount) -> void {
@@ -190,11 +192,7 @@ auto HeadlessHost::clearTrace() -> void {
 auto HeadlessHost::enableInstructionTrace(bool includeText) -> uint32_t {
   structuredTraceEnabled = true;
   structuredTraceText = includeText;
-  MegaDrive::debugHooks.context = this;
-  MegaDrive::debugHooks.instruction = &HeadlessHost::instructionHook;
-  MegaDrive::debugHooks.instructionEnabled = true;
-  MegaDrive::debugHooks.includeText = includeText;
-  mddebug::setSh2InstructionPrologue(true);
+  refreshDebugHooks();
 
   uint32_t count = 0;
   for(auto tracer : Node::enumerate<Node::Debugger::Tracer::Tracer>(root)) {
@@ -209,13 +207,7 @@ auto HeadlessHost::enableInstructionTrace(bool includeText) -> uint32_t {
 auto HeadlessHost::disableInstructionTrace() -> uint32_t {
   structuredTraceEnabled = false;
   structuredTraceText = false;
-  if(MegaDrive::debugHooks.context == this) {
-    MegaDrive::debugHooks.instructionEnabled = false;
-    MegaDrive::debugHooks.includeText = false;
-    MegaDrive::debugHooks.instruction = nullptr;
-    MegaDrive::debugHooks.context = nullptr;
-  }
-  mddebug::setSh2InstructionPrologue(false);
+  refreshDebugHooks();
 
   uint32_t count = 0;
   for(auto tracer : Node::enumerate<Node::Debugger::Tracer::Tracer>(root)) {
@@ -225,6 +217,35 @@ auto HeadlessHost::disableInstructionTrace() -> uint32_t {
     }
   }
   return count;
+}
+
+auto HeadlessHost::startCodeDataLog() -> void {
+  cdlEnabled = true;
+  refreshDebugHooks();
+}
+
+auto HeadlessHost::stopCodeDataLog() -> void {
+  cdlEnabled = false;
+  refreshDebugHooks();
+}
+
+auto HeadlessHost::clearCodeDataLog() -> void {
+  cdlUsage.clear();
+}
+
+auto HeadlessHost::codeDataLogStatus() const -> CdlStatus {
+  CdlStatus status;
+  status.active = cdlEnabled;
+  for(auto& [cpu, usage] : cdlUsage) {
+    uint64_t dataBytes = 0;
+    for(auto address : usage.data) {
+      if(!usage.code.contains(address)) ++dataBytes;
+    }
+    status.cpus.push_back({cpu, usage.code.size(), dataBytes});
+    status.codeBytes += usage.code.size();
+    status.dataBytes += dataBytes;
+  }
+  return status;
 }
 
 auto HeadlessHost::setInput(const std::string& path, int64_t value) -> void {
@@ -257,10 +278,27 @@ auto HeadlessHost::instructionHook(void* context, const MegaDrive::DebugInstruct
   if(auto host = static_cast<HeadlessHost*>(context)) host->recordInstruction(event);
 }
 
-auto HeadlessHost::recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void {
-  if(!structuredTraceEnabled) return;
-  if(traceLines.size() >= 4096) traceLines.pop_front();
+auto HeadlessHost::readHook(void* context, const MegaDrive::DebugReadEvent& event) -> void {
+  if(auto host = static_cast<HeadlessHost*>(context)) host->recordRead(event);
+}
 
+auto HeadlessHost::refreshDebugHooks() -> void {
+  const bool instructionNeeded = structuredTraceEnabled || cdlEnabled;
+  const bool readNeeded = cdlEnabled;
+  if(instructionNeeded || readNeeded) {
+    MegaDrive::debugHooks.context = this;
+    MegaDrive::debugHooks.instruction = instructionNeeded ? &HeadlessHost::instructionHook : nullptr;
+    MegaDrive::debugHooks.read = readNeeded ? &HeadlessHost::readHook : nullptr;
+    MegaDrive::debugHooks.instructionEnabled = instructionNeeded;
+    MegaDrive::debugHooks.readEnabled = readNeeded;
+    MegaDrive::debugHooks.includeText = structuredTraceEnabled && structuredTraceText;
+  } else if(MegaDrive::debugHooks.context == this) {
+    MegaDrive::debugHooks = {};
+  }
+  mddebug::setSh2InstructionPrologue(instructionNeeded);
+}
+
+auto HeadlessHost::recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void {
   const char* cpu = "";
   const char* component = "";
   switch(event.cpu) {
@@ -270,15 +308,53 @@ auto HeadlessHost::recordInstruction(const MegaDrive::DebugInstructionEvent& eve
   case MegaDrive::DebugCPU::SH2Slave: cpu = "sh2-slave"; component = "SHS"; break;
   }
 
-  traceLines.push_back({
-    component,
-    cpu,
-    event.pc,
-    event.cycle,
-    event.opcode,
-    event.width,
-    structuredTraceText && event.text ? std::string{event.text} : std::string{},
-  });
+  if(structuredTraceEnabled) {
+    if(traceLines.size() >= 4096) traceLines.pop_front();
+    traceLines.push_back({
+      component,
+      cpu,
+      event.pc,
+      event.cycle,
+      event.opcode,
+      event.width,
+      structuredTraceText && event.text ? std::string{event.text} : std::string{},
+    });
+  }
+
+  if(cdlEnabled) {
+    auto& usage = cdlUsage[cpu];
+    auto markRange = [&](uint64_t start, uint64_t end) {
+      if(end < start || end - start > 16) return;
+      for(uint64_t address = start; address < end; ++address) usage.code.insert(address);
+    };
+
+    if(event.cpu == MegaDrive::DebugCPU::SH2Master || event.cpu == MegaDrive::DebugCPU::SH2Slave) {
+      markRange(event.pc, event.pc + 2);
+    } else {
+      markRange(event.pc, event.pc + 2);
+      if(usage.previousM68kPc) {
+        auto previous = *usage.previousM68kPc;
+        if(event.pc > previous + 2 && event.pc <= previous + 16) markRange(previous + 2, event.pc);
+      }
+      usage.previousM68kPc = event.pc;
+    }
+  }
+}
+
+auto HeadlessHost::recordRead(const MegaDrive::DebugReadEvent& event) -> void {
+  if(!cdlEnabled) return;
+
+  const char* cpu = "";
+  switch(event.cpu) {
+  case MegaDrive::DebugCPU::MainM68K: cpu = "m68k"; break;
+  case MegaDrive::DebugCPU::MegaCDM68K: cpu = "mcd-m68k"; break;
+  case MegaDrive::DebugCPU::SH2Master: cpu = "sh2-master"; break;
+  case MegaDrive::DebugCPU::SH2Slave: cpu = "sh2-slave"; break;
+  }
+
+  auto& usage = cdlUsage[cpu];
+  if(event.upper) usage.data.insert(event.address);
+  if(event.lower) usage.data.insert(event.address + 1);
 }
 
 auto HeadlessHost::input(Node::Input::Input input) -> void {

@@ -6,7 +6,8 @@ from pathlib import Path
 
 ROM_SIZE = 0x4000
 ENTRY_POINT = 0x00000200
-DATA_TABLE = 0x00000300
+DATA_TABLE = 0x00003800
+BLOCK_DELAY = 0x3000
 
 
 def put_ascii(rom: bytearray, offset: int, size: int, text: str) -> None:
@@ -36,9 +37,26 @@ def build_rom() -> bytes:
 
     write_header(rom)
 
-    # Minimal 68000 loop: NOP; BRA -4. The 32X core still boots its SH-2 ROM,
-    # which is enough for MCP register/breakpoint plumbing tests.
-    rom[ENTRY_POINT : ENTRY_POINT + 4] = bytes.fromhex("4e7160fc")
+    # The main 68000 walks through timed blocks. Each block reads a distinct
+    # table word, then burns roughly one frame before falling into the next
+    # block. This gives the CDL tests code/data growth over longer runs.
+    pc = ENTRY_POINT
+    data = DATA_TABLE
+    while pc + 16 < DATA_TABLE and data + 2 <= ROM_SIZE:
+        # move.w ($0000dddd).l,d1
+        struct.pack_into(">HI", rom, pc, 0x3239, data)
+        pc += 6
+        # move.w #BLOCK_DELAY,d0
+        struct.pack_into(">HH", rom, pc, 0x303C, BLOCK_DELAY)
+        pc += 4
+        # dbra d0,*
+        struct.pack_into(">HH", rom, pc, 0x51C8, 0xFFFC)
+        pc += 4
+        struct.pack_into(">H", rom, data, (data - DATA_TABLE) >> 1)
+        data += 2
+
+    # Idle when the generated runway is exhausted.
+    rom[pc : pc + 4] = bytes.fromhex("4e7160fc")
 
     # Fixed table for byte-for-byte memory exposure checks.
     table = b"ARES-FOR-AI-32X\0VECTOR\0DATA\0"

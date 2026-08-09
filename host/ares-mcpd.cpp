@@ -160,6 +160,10 @@ const std::vector<ToolSpec> toolSpecs = {
   {"trace.disable", {{"session", ArgType::String, true}}},
   {"trace.get", {{"session", ArgType::String, true}, {"limit", ArgType::UInt, false}}},
   {"trace.clear", {{"session", ArgType::String, true}}},
+  {"cdl.start", {{"session", ArgType::String, true}}},
+  {"cdl.stop", {{"session", ArgType::String, true}}},
+  {"cdl.status", {{"session", ArgType::String, true}}},
+  {"cdl.clear", {{"session", ArgType::String, true}}},
 };
 
 auto findTool(const std::string& name) -> const ToolSpec* {
@@ -403,6 +407,19 @@ private:
       session.host.clearTrace();
       return "{\"ok\":true}";
     }
+    if(name == "cdl.start") {
+      session.host.startCodeDataLog();
+      return cdlStatus(session);
+    }
+    if(name == "cdl.stop") {
+      session.host.stopCodeDataLog();
+      return cdlStatus(session);
+    }
+    if(name == "cdl.status") return cdlStatus(session);
+    if(name == "cdl.clear") {
+      session.host.clearCodeDataLog();
+      return cdlStatus(session);
+    }
     throw std::runtime_error("unimplemented tool: " + name);
   }
 
@@ -592,6 +609,23 @@ private:
         + ",\"width\":" + std::to_string(trace[index].width);
       if(!trace[index].text.empty()) output += ",\"text\":" + q(trace[index].text);
       output += "}";
+    }
+    output += "]}";
+    return output;
+  }
+
+  auto cdlStatus(Session& session) -> std::string {
+    auto status = session.host.codeDataLogStatus();
+    std::string output = "{\"active\":" + std::string(status.active ? "true" : "false")
+      + ",\"code_bytes\":" + std::to_string(status.codeBytes)
+      + ",\"data_bytes\":" + std::to_string(status.dataBytes)
+      + ",\"cpus\":[";
+    for(size_t index = 0; index < status.cpus.size(); ++index) {
+      if(index) output += ",";
+      output += "{\"cpu\":" + q(status.cpus[index].cpu)
+        + ",\"code_bytes\":" + std::to_string(status.cpus[index].codeBytes)
+        + ",\"data_bytes\":" + std::to_string(status.cpus[index].dataBytes)
+        + "}";
     }
     output += "]}";
     return output;

@@ -21,6 +21,7 @@ def main() -> int:
     parser.add_argument("--rom", required=True)
     parser.add_argument("--base-dir", required=True)
     parser.add_argument("--frames", type=int, default=2)
+    parser.add_argument("--negative-control", action="store_true")
     args = parser.parse_args()
     report = Reporter()
 
@@ -80,6 +81,19 @@ def main() -> int:
         stepped = call("run.step_frames", {"session": session, "frames": args.frames})
         assert stepped["frames"] == args.frames
         report.ok(f"stepped {args.frames} frame(s)")
+
+        cdl_started = call("cdl.start", {"session": session})
+        assert cdl_started["active"] is True
+        call("run.step_frames", {"session": session, "frames": args.frames})
+        cdl_status = call("cdl.status", {"session": session})
+        assert cdl_status["active"] is True
+        assert cdl_status["code_bytes"] > 0
+        assert any(cpu["code_bytes"] > 0 for cpu in cdl_status["cpus"])
+        if args.negative_control:
+            assert cdl_status["code_bytes"] == 0, "negative control: executed code bytes should not be zero"
+        cdl_stopped = call("cdl.stop", {"session": session})
+        assert cdl_stopped["active"] is False
+        report.ok(f"logged code/data evidence: code={cdl_status['code_bytes']} data={cdl_status['data_bytes']}")
 
         memories = call("memory.list", {"session": session})["memories"]
         sdram = next(memory for memory in memories if memory["name"] == "32X SDRAM")

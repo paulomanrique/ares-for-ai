@@ -155,20 +155,46 @@ auto M32X::SH7604::syncM68k(bool force) -> void {
 }
 
 auto M32X::SH7604::busReadByte(u32 address) -> u32 {
+  auto recordRead = [&](n1 upper, n1 lower, u32 aligned) {
+    if(debugHooks.readEnabled && debugHooks.read) {
+      DebugReadEvent event{this == &m32x.shm ? DebugCPU::SH2Master : DebugCPU::SH2Slave, (u64)aligned, clock(), upper, lower};
+      debugHooks.read(debugHooks.context, event);
+    }
+  };
   if(address & 1) {
-    return m32x.readInternal(0, 1, address & ~1).byte(0);
+    auto aligned = address & ~1;
+    auto data = m32x.readInternal(0, 1, aligned).byte(0);
+    recordRead(0, 1, aligned);
+    return data;
   } else {
-    return m32x.readInternal(1, 0, address & ~1).byte(1);
+    auto aligned = address & ~1;
+    auto data = m32x.readInternal(1, 0, aligned).byte(1);
+    recordRead(1, 0, aligned);
+    return data;
   }
 }
 
 auto M32X::SH7604::busReadWord(u32 address) -> u32 {
-  return m32x.readInternal(1, 1, address & ~1);
+  auto aligned = address & ~1;
+  auto data = m32x.readInternal(1, 1, aligned);
+  if(debugHooks.readEnabled && debugHooks.read) {
+    DebugReadEvent event{this == &m32x.shm ? DebugCPU::SH2Master : DebugCPU::SH2Slave, (u64)aligned, clock(), 1, 1};
+    debugHooks.read(debugHooks.context, event);
+  }
+  return data;
 }
 
 auto M32X::SH7604::busReadLong(u32 address) -> u32 {
-  u32    data = m32x.readInternal(1, 1, address & ~3 | 0) << 16;
-  return data | m32x.readInternal(1, 1, address & ~3 | 2) <<  0;
+  auto aligned = address & ~3;
+  u32 data = m32x.readInternal(1, 1, aligned | 0) << 16;
+  data |= m32x.readInternal(1, 1, aligned | 2) << 0;
+  if(debugHooks.readEnabled && debugHooks.read) {
+    DebugReadEvent first{this == &m32x.shm ? DebugCPU::SH2Master : DebugCPU::SH2Slave, (u64)(aligned | 0), clock(), 1, 1};
+    DebugReadEvent second{this == &m32x.shm ? DebugCPU::SH2Master : DebugCPU::SH2Slave, (u64)(aligned | 2), clock(), 1, 1};
+    debugHooks.read(debugHooks.context, first);
+    debugHooks.read(debugHooks.context, second);
+  }
+  return data;
 }
 
 auto M32X::SH7604::busWriteByte(u32 address, u32 data) -> void {

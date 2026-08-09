@@ -7,7 +7,9 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ares::headless {
@@ -33,6 +35,19 @@ struct TraceLine {
   uint32_t opcode = 0;
   uint32_t width = 0;
   std::string text;
+};
+
+struct CdlCpuStatus {
+  std::string cpu;
+  uint64_t codeBytes = 0;
+  uint64_t dataBytes = 0;
+};
+
+struct CdlStatus {
+  bool active = false;
+  uint64_t codeBytes = 0;
+  uint64_t dataBytes = 0;
+  std::vector<CdlCpuStatus> cpus;
 };
 
 struct LoadOptions {
@@ -61,6 +76,10 @@ public:
   auto clearTrace() -> void;
   auto enableInstructionTrace(bool includeText = false) -> uint32_t;
   auto disableInstructionTrace() -> uint32_t;
+  auto startCodeDataLog() -> void;
+  auto stopCodeDataLog() -> void;
+  auto clearCodeDataLog() -> void;
+  auto codeDataLogStatus() const -> CdlStatus;
   auto setInput(const std::string& path, int64_t value) -> void;
 
   auto pak(Node::Object node) -> std::shared_ptr<vfs::directory> override;
@@ -71,11 +90,14 @@ public:
 
 private:
   static auto instructionHook(void* context, const MegaDrive::DebugInstructionEvent& event) -> void;
+  static auto readHook(void* context, const MegaDrive::DebugReadEvent& event) -> void;
 
   auto chooseRegion() const -> string;
   auto inputPath(Node::Object node) const -> std::string;
   auto loadResultName(LoadResult result) const -> std::string;
+  auto refreshDebugHooks() -> void;
   auto recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void;
+  auto recordRead(const MegaDrive::DebugReadEvent& event) -> void;
 
   Node::System root;
   std::shared_ptr<mia::Pak> systemPak;
@@ -86,6 +108,13 @@ private:
   std::deque<TraceLine> traceLines;
   bool structuredTraceEnabled = false;
   bool structuredTraceText = false;
+  bool cdlEnabled = false;
+  struct CpuUsage {
+    std::unordered_set<uint64_t> code;
+    std::unordered_set<uint64_t> data;
+    std::optional<uint64_t> previousM68kPc;
+  };
+  std::map<std::string, CpuUsage> cdlUsage;
   std::vector<std::string> statusLines;
   std::map<std::string, int64_t> inputValues;
 };
