@@ -27,6 +27,11 @@ struct MemoryInfo {
   uint32_t size = 0;
 };
 
+struct VideoFrameInfo {
+  uint32_t width = 0;
+  uint32_t height = 0;
+};
+
 struct TraceLine {
   std::string component;
   std::string cpu;
@@ -84,6 +89,10 @@ public:
   auto unload() -> void;
   auto reset() -> void;
   auto stepFrames(uint32_t frames) -> void;
+  auto ejectDisc() -> void;
+  auto insertDisc(const std::string& romPath) -> void;
+  auto discInserted() const -> bool;
+  auto saveVideoFrame(const std::string& path) const -> VideoFrameInfo;
 
   auto systemName() const -> std::string;
   auto gameName() const -> std::string;
@@ -99,9 +108,11 @@ public:
   auto clearCodeDataLog() -> void;
   auto codeDataLogStatus() const -> CdlStatus;
   auto codeDataAnalysis(const std::string& cpuFilter = {}, bool includeUnknown = false) const -> CdlAnalysis;
+  auto inputPaths() const -> std::vector<std::string>;
   auto setInput(const std::string& path, int64_t value) -> void;
 
   auto pak(Node::Object node) -> std::shared_ptr<vfs::directory> override;
+  auto video(Node::Video::Screen, const u32* data, u32 pitch, u32 width, u32 height) -> void override;
   auto log(Node::Debugger::Tracer::Tracer tracer, string_view message) -> void override;
   auto input(Node::Input::Input input) -> void override;
   auto event(Event event) -> void override;
@@ -114,6 +125,7 @@ private:
   auto chooseRegion() const -> string;
   auto inputPath(Node::Object node) const -> std::string;
   auto loadResultName(LoadResult result) const -> std::string;
+  auto discTray() const -> Node::Port;
   auto refreshDebugHooks() -> void;
   auto recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void;
   auto recordRead(const MegaDrive::DebugReadEvent& event) -> void;
@@ -136,6 +148,9 @@ private:
   std::map<std::string, CpuUsage> cdlUsage;
   std::vector<std::string> statusLines;
   std::map<std::string, int64_t> inputValues;
+  std::vector<u32> latestVideoFrame;
+  u32 latestVideoWidth = 0;
+  u32 latestVideoHeight = 0;
 };
 
 auto parseSystemKind(const std::string& name) -> maybe<SystemKind>;

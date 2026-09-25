@@ -147,6 +147,12 @@ const std::vector<ToolSpec> toolSpecs = {
   {"session.info", {{"session", ArgType::String, true}}},
   {"session.reset", {{"session", ArgType::String, true}}},
   {"session.shutdown", {{"session", ArgType::String, true}}},
+  {"media.eject", {{"session", ArgType::String, true}}},
+  {"media.insert", {{"session", ArgType::String, true}, {"rom", ArgType::String, true}}},
+  {"media.status", {{"session", ArgType::String, true}}},
+  {"video.capture", {{"session", ArgType::String, true}, {"path", ArgType::String, true}}},
+  {"input.list", {{"session", ArgType::String, true}}},
+  {"input.set", {{"session", ArgType::String, true}, {"path", ArgType::String, true}, {"value", ArgType::UInt, true}}},
   {"run.step_frames", {{"session", ArgType::String, true}, {"frames", ArgType::UInt, true}}},
   {"run.status", {{"session", ArgType::String, true}}},
   {"memory.list", {{"session", ArgType::String, true}}},
@@ -374,6 +380,44 @@ private:
       nall::GDB::server.reset();
       ares::headless::mddebug::setSh2Recompiler(true);
       return "{\"ok\":true}";
+    }
+    if(name == "media.eject") {
+      if(session.running) throw std::runtime_error("session is running; stop stepping before ejecting media");
+      session.host.ejectDisc();
+      return "{\"ok\":true,\"inserted\":false}";
+    }
+    if(name == "media.insert") {
+      if(session.running) throw std::runtime_error("session is running; stop stepping before inserting media");
+      auto rom = parseString(args, "rom");
+      session.host.insertDisc(rom);
+      return "{\"ok\":true,\"inserted\":true,\"game\":" + q(session.host.gameName()) + "}";
+    }
+    if(name == "media.status") {
+      return "{\"inserted\":" + std::string(session.host.discInserted() ? "true" : "false") + "}";
+    }
+    if(name == "video.capture") {
+      if(session.running) throw std::runtime_error("session is running; stop stepping before capturing video");
+      auto path = parseString(args, "path");
+      auto frame = session.host.saveVideoFrame(path);
+      return "{\"path\":" + q(path)
+        + ",\"width\":" + std::to_string(frame.width)
+        + ",\"height\":" + std::to_string(frame.height) + "}";
+    }
+    if(name == "input.list") {
+      auto paths = session.host.inputPaths();
+      std::string output = "{\"inputs\":[";
+      for(size_t index = 0; index < paths.size(); ++index) {
+        if(index) output += ",";
+        output += q(paths[index]);
+      }
+      return output + "]}";
+    }
+    if(name == "input.set") {
+      auto path = parseString(args, "path");
+      auto value = parseUInt(args, "value");
+      if(value > std::numeric_limits<int64_t>::max()) throw std::runtime_error("input value is too large");
+      session.host.setInput(path, (int64_t)value);
+      return "{\"ok\":true,\"path\":" + q(path) + ",\"value\":" + std::to_string(value) + "}";
     }
     if(name == "run.step_frames") {
       auto frames = parseUInt(args, "frames");

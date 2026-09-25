@@ -2,7 +2,9 @@
 #include "md-debug-access.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
+#include <nall/encode/png.hpp>
 #include <nall/gdb/server.hpp>
 #include <stdexcept>
 
@@ -150,6 +152,53 @@ auto HeadlessHost::stepFrames(uint32_t frameCount) -> void {
     if(nall::GDB::server.isHalted()) return;
     ++frames;
   }
+}
+
+auto HeadlessHost::ejectDisc() -> void {
+  auto tray = discTray();
+  if(!tray) throw std::runtime_error("the loaded system has no Mega CD disc tray");
+  tray->disconnect();
+}
+
+auto HeadlessHost::insertDisc(const std::string& romPath) -> void {
+  auto tray = discTray();
+  if(!tray) throw std::runtime_error("the loaded system has no Mega CD disc tray");
+
+  auto replacement = mia::Medium::create("Mega CD");
+  if(!replacement) throw std::runtime_error("unsupported medium: Mega CD");
+  auto result = replacement->load(romPath.c_str());
+  if(!resultOk(result)) {
+    throw std::runtime_error("failed to load disc: " + loadResultName(result));
+  }
+
+  tray->disconnect();
+  gamePak = replacement;
+  discPak = replacement;
+  tray->allocate();
+  tray->connect();
+}
+
+auto HeadlessHost::discInserted() const -> bool {
+  if(auto tray = discTray()) return (bool)tray->connected();
+  return false;
+}
+
+auto HeadlessHost::saveVideoFrame(const std::string& path) const -> VideoFrameInfo {
+  if(latestVideoFrame.empty() || !latestVideoWidth || !latestVideoHeight) {
+    throw std::runtime_error("no composed video frame is available yet");
+  }
+  std::filesystem::path output{path};
+  if(output.has_parent_path()) std::filesystem::create_directories(output.parent_path());
+  if(!Encode::PNG::RGB8(
+      path.c_str(),
+      latestVideoFrame.data(),
+      latestVideoWidth * sizeof(u32),
+      latestVideoWidth,
+      latestVideoHeight
+  )) {
+    throw std::runtime_error("failed to encode video frame: " + path);
+  }
+  return {latestVideoWidth, latestVideoHeight};
 }
 
 auto HeadlessHost::systemName() const -> std::string {
@@ -318,6 +367,16 @@ auto HeadlessHost::setInput(const std::string& path, int64_t value) -> void {
   inputValues[path] = value;
 }
 
+auto HeadlessHost::inputPaths() const -> std::vector<std::string> {
+  std::vector<std::string> paths;
+  if(!root) return paths;
+  for(auto& input : root->find<Node::Input::Input>()) {
+    paths.push_back(inputPath(input));
+  }
+  std::sort(paths.begin(), paths.end());
+  return paths;
+}
+
 auto HeadlessHost::pak(Node::Object node) -> std::shared_ptr<vfs::directory> {
   if(!node) return {};
   if(node->name() == "Mega Drive") return systemPak ? systemPak->pak : nullptr;
@@ -325,6 +384,19 @@ auto HeadlessHost::pak(Node::Object node) -> std::shared_ptr<vfs::directory> {
   if(node->name() == "Mega Drive Cartridge" && discPak) return {};
   if(node->name() == "Mega CD Disc") return discPak ? discPak->pak : nullptr;
   return {};
+}
+
+auto HeadlessHost::video(Node::Video::Screen, const u32* data, u32 pitch, u32 width, u32 height) -> void {
+  latestVideoWidth = width;
+  latestVideoHeight = height;
+  latestVideoFrame.resize((size_t)width * height);
+  for(u32 row = 0; row < height; ++row) {
+    std::memcpy(
+      latestVideoFrame.data() + (size_t)row * width,
+      reinterpret_cast<const u8*>(data) + (size_t)row * pitch,
+      (size_t)width * sizeof(u32)
+    );
+  }
 }
 
 auto HeadlessHost::log(Node::Debugger::Tracer::Tracer tracer, string_view message) -> void {
@@ -484,6 +556,15 @@ auto HeadlessHost::loadResultName(LoadResult result) const -> std::string {
   case otherError: return "otherError";
   }
   return "unknown";
+}
+
+auto HeadlessHost::discTray() const -> Node::Port {
+  if(!root) return {};
+  if(auto tray = root->find<Node::Port>("Mega CD/Disc Tray")) return tray;
+  if(auto megaCD = root->find<Node::Object>("Mega CD")) {
+    if(auto tray = megaCD->find<Node::Port>("Disc Tray")) return tray;
+  }
+  return {};
 }
 
 auto parseSystemKind(const std::string& name) -> maybe<SystemKind> {
