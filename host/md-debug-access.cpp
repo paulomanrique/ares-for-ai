@@ -79,6 +79,37 @@ auto sh2Registers(ares::SH2& cpu) -> std::vector<RegisterValue> {
   return output;
 }
 
+auto z80Registers(ares::Z80& cpu) -> std::vector<RegisterValue> {
+  std::vector<RegisterValue> output;
+  auto reg8 = [&](const std::string& name, uint64_t value) {
+    char buffer[5];
+    std::snprintf(buffer, sizeof(buffer), "0x%02llx", (unsigned long long)(value & 0xff));
+    output.push_back({name, value & 0xff, buffer});
+  };
+  reg8("a", cpu.af.byte.hi); reg8("f", cpu.af.byte.lo);
+  reg8("b", cpu.bc.byte.hi); reg8("c", cpu.bc.byte.lo);
+  reg8("d", cpu.de.byte.hi); reg8("e", cpu.de.byte.lo);
+  reg8("h", cpu.hl.byte.hi); reg8("l", cpu.hl.byte.lo);
+  output.push_back(reg16("af", cpu.af.word));
+  output.push_back(reg16("bc", cpu.bc.word));
+  output.push_back(reg16("de", cpu.de.word));
+  output.push_back(reg16("hl", cpu.hl.word));
+  output.push_back(reg16("af_", cpu.af_.word));
+  output.push_back(reg16("bc_", cpu.bc_.word));
+  output.push_back(reg16("de_", cpu.de_.word));
+  output.push_back(reg16("hl_", cpu.hl_.word));
+  output.push_back(reg16("ix", cpu.ix.word));
+  output.push_back(reg16("iy", cpu.iy.word));
+  output.push_back(reg16("sp", cpu.SP));
+  output.push_back(reg16("pc", cpu.PC));
+  reg8("i", cpu.ir.byte.hi); reg8("r", cpu.ir.byte.lo);
+  output.push_back(flag("iff1", cpu.IFF1));
+  output.push_back(flag("iff2", cpu.IFF2));
+  output.push_back({"im", (uint64_t)cpu.IM, std::to_string((uint32_t)cpu.IM)});
+  output.push_back(flag("halt", cpu.HALT));
+  return output;
+}
+
 }
 
 auto listCpus() -> std::vector<CpuInfo> {
@@ -89,6 +120,7 @@ auto listCpus() -> std::vector<CpuInfo> {
     output.push_back({"sh2-slave", "32X Slave SH-2", "sh2"});
   }
   if(MegaDrive::mcd.node) output.push_back({"mcd-m68k", "Mega CD 68000", "m68000"});
+  if(MegaDrive::apu.node) output.push_back({"z80", "Mega Drive Z80", "z80"});
   return output;
 }
 
@@ -97,6 +129,7 @@ auto registers(const std::string& cpu) -> std::vector<RegisterValue> {
   if(cpu == "sh2-master" && MegaDrive::m32x.node) return sh2Registers(MegaDrive::m32x.shm);
   if(cpu == "sh2-slave" && MegaDrive::m32x.node) return sh2Registers(MegaDrive::m32x.shs);
   if(cpu == "mcd-m68k" && MegaDrive::mcd.node) return m68000Registers(MegaDrive::mcd);
+  if(cpu == "z80" && MegaDrive::apu.node) return z80Registers(MegaDrive::apu);
   throw std::runtime_error("invalid or unavailable cpu id: " + cpu);
 }
 

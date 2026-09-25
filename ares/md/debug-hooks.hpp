@@ -9,6 +9,7 @@ enum class DebugCPU : u32 {
   MegaCDM68K,
   SH2Master,
   SH2Slave,
+  APUZ80,
 };
 
 struct DebugInstructionEvent {
@@ -28,6 +29,13 @@ struct DebugReadEvent {
   n1 lower = 0;
 };
 
+//ares-for-ai: a Z80 logpoint records the registers when the PC reaches a
+//marked address, without stopping (for sound-driver oracles).
+struct DebugZ80Logpoint {
+  u64 cycle = 0;
+  u16 pc = 0, af = 0, bc = 0, de = 0, hl = 0, ix = 0, iy = 0, sp = 0;
+};
+
 struct DebugHooks {
   void* context = nullptr;
   auto (*instruction)(void*, const DebugInstructionEvent&) -> void = nullptr;
@@ -35,6 +43,9 @@ struct DebugHooks {
   n1 instructionEnabled = 0;
   n1 readEnabled = 0;
   n1 includeText = 0;
+  void* z80Context = nullptr;
+  auto (*z80Logpoint)(void*, const DebugZ80Logpoint&) -> void = nullptr;
+  const u8* z80LogpointMap = nullptr;  //65536 entries; nonzero = log
 };
 
 inline DebugHooks debugHooks;

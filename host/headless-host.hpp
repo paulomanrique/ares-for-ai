@@ -73,6 +73,12 @@ struct CdlAnalysis {
   std::vector<CdlRegion> regions;
 };
 
+struct Z80LogRecord {
+  uint64_t frame = 0;
+  uint64_t cycle = 0;
+  uint16_t pc = 0, af = 0, bc = 0, de = 0, hl = 0, ix = 0, iy = 0, sp = 0;
+};
+
 struct LoadOptions {
   std::string romPath;
   std::string biosPath;
@@ -110,6 +116,9 @@ public:
   auto codeDataAnalysis(const std::string& cpuFilter = {}, bool includeUnknown = false) const -> CdlAnalysis;
   auto inputPaths() const -> std::vector<std::string>;
   auto setInput(const std::string& path, int64_t value) -> void;
+  auto setZ80Logpoints(const std::vector<uint16_t>& addresses) -> void;
+  auto takeZ80Log(size_t limit) -> std::vector<Z80LogRecord>;
+  auto z80LogSize() const -> size_t { return z80Log.size(); }
 
   auto pak(Node::Object node) -> std::shared_ptr<vfs::directory> override;
   auto video(Node::Video::Screen, const u32* data, u32 pitch, u32 width, u32 height) -> void override;
@@ -121,6 +130,9 @@ public:
 private:
   static auto instructionHook(void* context, const MegaDrive::DebugInstructionEvent& event) -> void;
   static auto readHook(void* context, const MegaDrive::DebugReadEvent& event) -> void;
+  static auto z80LogpointHook(void* context, const MegaDrive::DebugZ80Logpoint& point) -> void;
+  std::vector<uint8_t> z80LogpointMap;
+  std::deque<Z80LogRecord> z80Log;
 
   auto chooseRegion() const -> string;
   auto inputPath(Node::Object node) const -> std::string;

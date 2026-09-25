@@ -420,6 +420,36 @@ auto HeadlessHost::readHook(void* context, const MegaDrive::DebugReadEvent& even
   if(auto host = static_cast<HeadlessHost*>(context)) host->recordRead(event);
 }
 
+auto HeadlessHost::z80LogpointHook(void* context, const MegaDrive::DebugZ80Logpoint& point) -> void {
+  auto host = static_cast<HeadlessHost*>(context);
+  if(!host || host->z80Log.size() >= 4'000'000) return;
+  host->z80Log.push_back({host->frames, point.cycle, point.pc, point.af, point.bc, point.de, point.hl, point.ix, point.iy, point.sp});
+}
+
+auto HeadlessHost::setZ80Logpoints(const std::vector<uint16_t>& addresses) -> void {
+  z80LogpointMap.assign(65536, 0);
+  for(auto address : addresses) z80LogpointMap[address] = 1;
+  if(addresses.empty()) {
+    z80LogpointMap.clear();
+    MegaDrive::debugHooks.z80LogpointMap = nullptr;
+    MegaDrive::debugHooks.z80Logpoint = nullptr;
+    MegaDrive::debugHooks.z80Context = nullptr;
+    return;
+  }
+  MegaDrive::debugHooks.z80Context = this;
+  MegaDrive::debugHooks.z80Logpoint = &HeadlessHost::z80LogpointHook;
+  MegaDrive::debugHooks.z80LogpointMap = z80LogpointMap.data();
+}
+
+auto HeadlessHost::takeZ80Log(size_t limit) -> std::vector<Z80LogRecord> {
+  std::vector<Z80LogRecord> output;
+  while(!z80Log.empty() && output.size() < limit) {
+    output.push_back(z80Log.front());
+    z80Log.pop_front();
+  }
+  return output;
+}
+
 auto HeadlessHost::refreshDebugHooks() -> void {
   const bool instructionNeeded = structuredTraceEnabled || cdlEnabled;
   const bool readNeeded = cdlEnabled;
@@ -431,7 +461,13 @@ auto HeadlessHost::refreshDebugHooks() -> void {
     MegaDrive::debugHooks.readEnabled = readNeeded;
     MegaDrive::debugHooks.includeText = structuredTraceEnabled && structuredTraceText;
   } else if(MegaDrive::debugHooks.context == this) {
-    MegaDrive::debugHooks = {};
+    //keep the Z80 logpoint fields, which are set separately
+    MegaDrive::debugHooks.context = nullptr;
+    MegaDrive::debugHooks.instruction = nullptr;
+    MegaDrive::debugHooks.read = nullptr;
+    MegaDrive::debugHooks.instructionEnabled = 0;
+    MegaDrive::debugHooks.readEnabled = 0;
+    MegaDrive::debugHooks.includeText = 0;
   }
   mddebug::setSh2InstructionPrologue(instructionNeeded);
 }
@@ -444,6 +480,7 @@ auto HeadlessHost::recordInstruction(const MegaDrive::DebugInstructionEvent& eve
   case MegaDrive::DebugCPU::MegaCDM68K: cpu = "mcd-m68k"; component = "MCD"; break;
   case MegaDrive::DebugCPU::SH2Master: cpu = "sh2-master"; component = "SHM"; break;
   case MegaDrive::DebugCPU::SH2Slave: cpu = "sh2-slave"; component = "SHS"; break;
+  case MegaDrive::DebugCPU::APUZ80: cpu = "z80"; component = "APU"; break;
   }
 
   if(structuredTraceEnabled) {
@@ -488,6 +525,7 @@ auto HeadlessHost::recordRead(const MegaDrive::DebugReadEvent& event) -> void {
   case MegaDrive::DebugCPU::MegaCDM68K: cpu = "mcd-m68k"; break;
   case MegaDrive::DebugCPU::SH2Master: cpu = "sh2-master"; break;
   case MegaDrive::DebugCPU::SH2Slave: cpu = "sh2-slave"; break;
+  case MegaDrive::DebugCPU::APUZ80: cpu = "z80"; break;
   }
 
   auto& usage = cdlUsage[cpu];

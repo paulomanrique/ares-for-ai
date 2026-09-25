@@ -152,6 +152,8 @@ const std::vector<ToolSpec> toolSpecs = {
   {"media.status", {{"session", ArgType::String, true}}},
   {"video.capture", {{"session", ArgType::String, true}, {"path", ArgType::String, true}}},
   {"input.list", {{"session", ArgType::String, true}}},
+  {"logpoint.set", {{"session", ArgType::String, true}, {"cpu", ArgType::String, true}, {"addresses", ArgType::String, true}}},
+  {"logpoint.get", {{"session", ArgType::String, true}, {"limit", ArgType::UInt, false}}},
   {"input.set", {{"session", ArgType::String, true}, {"path", ArgType::String, true}, {"value", ArgType::UInt, true}}},
   {"run.step_frames", {{"session", ArgType::String, true}, {"frames", ArgType::UInt, true}}},
   {"run.status", {{"session", ArgType::String, true}}},
@@ -412,6 +414,35 @@ private:
       }
       return output + "]}";
     }
+    if(name == "logpoint.set") {
+      if(parseString(args, "cpu") != "z80") throw std::runtime_error("logpoints are available for cpu z80 only");
+      std::vector<uint16_t> addresses;
+      std::string list = parseString(args, "addresses");
+      size_t start = 0;
+      while(start < list.size()) {
+        auto end = list.find(',', start);
+        if(end == std::string::npos) end = list.size();
+        auto item = list.substr(start, end - start);
+        if(!item.empty()) addresses.push_back((uint16_t)std::stoul(item, nullptr, 0));
+        start = end + 1;
+      }
+      session.host.setZ80Logpoints(addresses);
+      return "{\"ok\":true,\"count\":" + std::to_string(addresses.size()) + "}";
+    }
+    if(name == "logpoint.get") {
+      auto limit = parseUInt(args, "limit", 100000);
+      auto records = session.host.takeZ80Log((size_t)limit);
+      std::string output = "{\"records\":[";
+      for(size_t index = 0; index < records.size(); ++index) {
+        auto& r = records[index];
+        if(index) output += ",";
+        output += "[" + std::to_string(r.frame) + "," + std::to_string(r.cycle) + "," + std::to_string(r.pc)
+          + "," + std::to_string(r.af) + "," + std::to_string(r.bc) + "," + std::to_string(r.de) + "," + std::to_string(r.hl)
+          + "," + std::to_string(r.ix) + "," + std::to_string(r.iy) + "," + std::to_string(r.sp) + "]";
+      }
+      output += "],\"fields\":[\"frame\",\"cycle\",\"pc\",\"af\",\"bc\",\"de\",\"hl\",\"ix\",\"iy\",\"sp\"],\"remaining\":" + std::to_string(session.host.z80LogSize()) + "}";
+      return output;
+    }
     if(name == "input.set") {
       auto path = parseString(args, "path");
       auto value = parseUInt(args, "value");
@@ -623,6 +654,7 @@ private:
     if(cpu == "mcd-m68k") return 0x0100'0000ull | (address & 0x00ff'ffffull);
     if(cpu == "sh2-master") return 0x1'0000'0000ull | (address & 0xffff'ffffull);
     if(cpu == "sh2-slave") return 0x2'0000'0000ull | (address & 0xffff'ffffull);
+    if(cpu == "z80") return 0x3'0000'0000ull | (address & 0xffffull);
     throw std::runtime_error("invalid cpu for breakpoint: " + cpu);
   }
 
@@ -852,6 +884,11 @@ auto writeError(FILE* output, const std::string& id, int code, const std::string
 }
 
 }
+
+// nall's OBJECT library always links nall/main.cpp, whose
+// nall::main(int, char**) refers to nall::main(Arguments). ares-mcpd has its
+// own ::main, so this is never called; it only satisfies the linker.
+namespace nall { auto main(Arguments) -> void; auto main(Arguments) -> void {} }
 
 auto main() -> int {
   try {

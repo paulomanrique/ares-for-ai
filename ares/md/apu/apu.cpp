@@ -1,4 +1,5 @@
 #include <md/md.hpp>
+#include <nall/gdb/server.hpp>
 
 namespace ares::MegaDrive {
 
@@ -35,6 +36,20 @@ auto APU::main() -> void {
     //level-sensitive
     debugger.interrupt("IRQ");
     irq();
+  }
+
+  //ares-for-ai: breakpoints (namespace 0x3'0000'0000) and the instruction hook
+  if(!nall::GDB::server.reportPC(0x3'0000'0000ull | (u64)PC)) {
+    scheduler.exit(Event::Step);
+    return;
+  }
+  if(debugHooks.z80LogpointMap && debugHooks.z80Logpoint && debugHooks.z80LogpointMap[(u16)PC]) {
+    DebugZ80Logpoint point{clock(), (u16)PC, (u16)af.word, (u16)bc.word, (u16)de.word, (u16)hl.word, (u16)ix.word, (u16)iy.word, (u16)SP};
+    debugHooks.z80Logpoint(debugHooks.z80Context, point);
+  }
+  if(debugHooks.instructionEnabled && debugHooks.instruction) {
+    DebugInstructionEvent event{DebugCPU::APUZ80, (u64)PC, clock(), 0, 0, nullptr};
+    debugHooks.instruction(debugHooks.context, event);
   }
 
   debugger.instruction();
