@@ -36,6 +36,13 @@ struct DebugZ80Logpoint {
   u16 pc = 0, af = 0, bc = 0, de = 0, hl = 0, ix = 0, iy = 0, sp = 0;
 };
 
+//ares-for-ai: the same for the SH-2s (r0..r15).
+struct DebugSh2Logpoint {
+  u64 cycle = 0;
+  u32 pc = 0;
+  u32 r[16] = {};
+};
+
 struct DebugHooks {
   void* context = nullptr;
   auto (*instruction)(void*, const DebugInstructionEvent&) -> void = nullptr;
@@ -46,6 +53,11 @@ struct DebugHooks {
   void* z80Context = nullptr;
   auto (*z80Logpoint)(void*, const DebugZ80Logpoint&) -> void = nullptr;
   const u8* z80LogpointMap = nullptr;  //65536 entries; nonzero = log
+  void* sh2Context = nullptr;
+  auto (*sh2Logpoint)(void*, u32 cpu, const DebugSh2Logpoint&) -> void = nullptr;
+  const u32* sh2LogpointList = nullptr;
+  u32 sh2LogpointCount = 0;
+  u32 sh2LogpointCpu = 0;  //bit 0 master, bit 1 slave
 };
 
 inline DebugHooks debugHooks;

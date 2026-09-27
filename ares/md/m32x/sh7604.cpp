@@ -53,6 +53,19 @@ auto M32X::SH7604::main() -> void {
 }
 
 auto M32X::SH7604::instructionPrologue(u16 instruction) -> void {
+  if(debugHooks.sh2LogpointCount && debugHooks.sh2Logpoint) {
+    u32 which = this == &m32x.shm ? 1 : 2;
+    if(debugHooks.sh2LogpointCpu & which) {
+      u32 pc = regs.PC - 4;
+      for(u32 index = 0; index < debugHooks.sh2LogpointCount; index++) {
+        if(debugHooks.sh2LogpointList[index] != pc) continue;
+        DebugSh2Logpoint point{clock(), pc};
+        for(u32 r = 0; r < 16; r++) point.r[r] = regs.R[r];
+        debugHooks.sh2Logpoint(debugHooks.sh2Context, which, point);
+        break;
+      }
+    }
+  }
   if(debugHooks.instructionEnabled && debugHooks.instruction) {
     auto pc = regs.PC - 4;
     std::string text;

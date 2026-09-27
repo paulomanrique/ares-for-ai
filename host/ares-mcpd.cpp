@@ -415,24 +415,49 @@ private:
       return output + "]}";
     }
     if(name == "logpoint.set") {
-      if(parseString(args, "cpu") != "z80") throw std::runtime_error("logpoints are available for cpu z80 only");
-      std::vector<uint16_t> addresses;
+      //one set at a time: z80, sh2-master or sh2-slave (the others cleared)
+      auto cpu = parseString(args, "cpu");
+      std::vector<uint32_t> addresses;
       std::string list = parseString(args, "addresses");
       size_t start = 0;
       while(start < list.size()) {
         auto end = list.find(',', start);
         if(end == std::string::npos) end = list.size();
         auto item = list.substr(start, end - start);
-        if(!item.empty()) addresses.push_back((uint16_t)std::stoul(item, nullptr, 0));
+        if(!item.empty()) addresses.push_back((uint32_t)std::stoul(item, nullptr, 0));
         start = end + 1;
       }
-      session.host.setZ80Logpoints(addresses);
+      if(cpu == "z80") {
+        std::vector<uint16_t> z80;
+        for(auto a : addresses) z80.push_back((uint16_t)a);
+        session.host.setSh2Logpoints(0, {});
+        session.host.setZ80Logpoints(z80);
+      } else if(cpu == "sh2-master" || cpu == "sh2-slave") {
+        session.host.setZ80Logpoints({});
+        session.host.setSh2Logpoints(cpu == "sh2-master" ? 1 : 2, addresses);
+      } else {
+        throw std::runtime_error("logpoints are available for cpu z80, sh2-master and sh2-slave");
+      }
       return "{\"ok\":true,\"count\":" + std::to_string(addresses.size()) + "}";
     }
     if(name == "logpoint.get") {
       auto limit = parseUInt(args, "limit", 100000);
-      auto records = session.host.takeZ80Log((size_t)limit);
       std::string output = "{\"records\":[";
+      if(session.host.sh2LogSize()) {
+        auto records = session.host.takeSh2Log((size_t)limit);
+        for(size_t index = 0; index < records.size(); ++index) {
+          auto& r = records[index];
+          if(index) output += ",";
+          output += "[" + std::to_string(r.frame) + "," + std::to_string(r.cycle) + "," + std::to_string(r.pc);
+          for(uint32_t k = 0; k < 16; k++) output += "," + std::to_string(r.r[k]);
+          output += "]";
+        }
+        output += "],\"fields\":[\"frame\",\"cycle\",\"pc\"";
+        for(uint32_t k = 0; k < 16; k++) output += ",\"r" + std::to_string(k) + "\"";
+        output += "],\"remaining\":" + std::to_string(session.host.sh2LogSize()) + "}";
+        return output;
+      }
+      auto records = session.host.takeZ80Log((size_t)limit);
       for(size_t index = 0; index < records.size(); ++index) {
         auto& r = records[index];
         if(index) output += ",";

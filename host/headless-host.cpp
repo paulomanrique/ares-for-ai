@@ -450,6 +450,42 @@ auto HeadlessHost::takeZ80Log(size_t limit) -> std::vector<Z80LogRecord> {
   return output;
 }
 
+auto HeadlessHost::sh2LogpointHook(void* context, uint32_t cpu, const MegaDrive::DebugSh2Logpoint& point) -> void {
+  auto host = static_cast<HeadlessHost*>(context);
+  if(!host || host->sh2Log.size() >= 4'000'000) return;
+  Sh2LogRecord record{host->frames, point.cycle, point.pc};
+  for(uint32_t r = 0; r < 16; r++) record.r[r] = point.r[r];
+  host->sh2Log.push_back(record);
+}
+
+auto HeadlessHost::setSh2Logpoints(uint32_t cpuMask, const std::vector<uint32_t>& addresses) -> void {
+  sh2LogpointList = addresses;
+  if(addresses.empty()) {
+    MegaDrive::debugHooks.sh2LogpointCount = 0;
+    MegaDrive::debugHooks.sh2LogpointList = nullptr;
+    MegaDrive::debugHooks.sh2Logpoint = nullptr;
+    MegaDrive::debugHooks.sh2Context = nullptr;
+    MegaDrive::debugHooks.sh2LogpointCpu = 0;
+    refreshDebugHooks();
+    return;
+  }
+  MegaDrive::debugHooks.sh2Context = this;
+  MegaDrive::debugHooks.sh2Logpoint = &HeadlessHost::sh2LogpointHook;
+  MegaDrive::debugHooks.sh2LogpointList = sh2LogpointList.data();
+  MegaDrive::debugHooks.sh2LogpointCount = (uint32_t)sh2LogpointList.size();
+  MegaDrive::debugHooks.sh2LogpointCpu = cpuMask;
+  refreshDebugHooks();
+}
+
+auto HeadlessHost::takeSh2Log(size_t limit) -> std::vector<Sh2LogRecord> {
+  std::vector<Sh2LogRecord> output;
+  while(!sh2Log.empty() && output.size() < limit) {
+    output.push_back(sh2Log.front());
+    sh2Log.pop_front();
+  }
+  return output;
+}
+
 auto HeadlessHost::refreshDebugHooks() -> void {
   const bool instructionNeeded = structuredTraceEnabled || cdlEnabled;
   const bool readNeeded = cdlEnabled;
@@ -469,7 +505,8 @@ auto HeadlessHost::refreshDebugHooks() -> void {
     MegaDrive::debugHooks.readEnabled = 0;
     MegaDrive::debugHooks.includeText = 0;
   }
-  mddebug::setSh2InstructionPrologue(instructionNeeded);
+  //the SH-2 logpoints run in the same prologue
+  mddebug::setSh2InstructionPrologue(instructionNeeded || !sh2LogpointList.empty());
 }
 
 auto HeadlessHost::recordInstruction(const MegaDrive::DebugInstructionEvent& event) -> void {
